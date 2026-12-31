@@ -23,7 +23,7 @@
     "dsh": "^0.4.0-rc.1"
   },
   "scripts": {
-    "build": "node ./node_modules/typescript/bin/tsc -p tsconfig.json && node ./node_modules/typescript/bin/tsc -p tsconfig.client.json && node ./dist/scripts/write-entry-shims.js",
+    "build": "node ./node_modules/typescript/bin/tsc -p tsconfig.json && node ./node_modules/typescript/bin/tsc -p tsconfig.client.json",
     "typecheck": "node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node ./node_modules/typescript/bin/tsc -p tsconfig.client.json --noEmit && node ./node_modules/typescript/bin/tsc -p tsconfig.test.json --noEmit",
     "test": "node ./node_modules/typescript/bin/tsc -p tsconfig.test.json && node --test build/test/*.test.js",
     "check": "npm run typecheck && npm run test && npm run build"

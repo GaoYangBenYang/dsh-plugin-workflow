@@ -1,8 +1,7 @@
 {
   // ==========================================================================
-  // Host 与构建脚本的编译配置。
-  // 产物输出到 dist/：dist/index.js 是 DSH 加载的包入口，dist/src/*.js 是引擎/适配实现，
-  // dist/scripts/*.js 提供构建后处理脚本（生成包根目录兼容入口）。
+  // Host 的编译配置。
+  // 产物输出到 dist/：dist/index.js 是 DSH 加载的包入口，dist/src/*.js 是引擎/适配实现。
   // 注意：package.json 的 main/exports 指向 dist/，所以修改源码后必须重新执行构建。
   // ==========================================================================
   "extends": "./tsconfig.base.json",
@@ -11,7 +10,7 @@
     // NodeNext 要求相对导入显式写出 .js 扩展名，与打包前的 TS 源文件后缀不同。
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    // 以仓库根目录为根，保持 dist/index.js、dist/src/...、dist/scripts/... 与源码相对路径一致，
+    // 以仓库根目录为根，保持 dist/index.js、dist/src/... 与源码相对路径一致，
     // 使 index.js 中 "./src/plugin.js" 这样的相对导入在 dist 中仍然有效。
     "rootDir": ".",
     "outDir": "dist",
@@ -22,8 +21,8 @@
     // 生成 source map，便于把 Host 运行时的堆栈定位回 TS 源码。
     "sourceMap": true
   },
-  // index.ts 是 DSH 包入口；src 是 Host 实现；scripts 中的构建脚本也纳入类型检查并输出到 dist/scripts。
-  "include": ["index.ts", "src/**/*.ts", "scripts/**/*.ts"],
+  // index.ts 是 DSH 包入口；src 是 Host 实现。
+  "include": ["index.ts", "src/**/*.ts"],
   // 排除依赖与构建目录；client.ts 使用浏览器专用配置，test 使用测试配置；两者都不能混入 Host 编译。
   "exclude": ["node_modules", "dist", "build", "client.ts", "test"]
 }

@@ -33,8 +33,8 @@
 
 | 脚本 | 作用 |
 |---|---|
-| `build` | 先编译 Host/构建脚本到 `dist/`，再编译 `client.ts` 到 `dist/client.js`，最后运行 `dist/scripts/write-entry-shims.js` 生成包根兼容入口 `index.js`、`client.js`。 |
-| `typecheck` | 用 `--noEmit` 依次检查 Host（含 `scripts/`）、Client、测试三套 tsconfig；无输出即成功。 |
+| `build` | 编译 Host 到 `dist/`（`index.ts` + `src/**`），再编译 `client.ts` 到 `dist/client.js`。包根目录不生成 JS 文件。 |
+| `typecheck` | 用 `--noEmit` 依次检查 Host、Client、测试三套 tsconfig；无输出即成功。 |
 | `test` | 将 Host 与测试编译到 `build/`，再运行 `node --test build/test/*.test.js`；当前 31 项中 Windows 符号链接权限用例会自动跳过。 |
 | `check` | 依次执行 `typecheck` → `test` → `build`；提交或重载插件前的完整验证入口。Windows PowerShell 下用 `npm.cmd run check`。 |
 
@@ -71,7 +71,7 @@
 | 文件 | 范围 | 模块与输出 | 关键约束 |
 |---|---|---|---|
 | `tsconfig.base.json` | 公共基线 | 无输出 | `strict` 全套、`noImplicitOverride`、`noFallthroughCasesInSwitch`、`noImplicitReturns`、`useUnknownInCatchVariables`、`skipLibCheck` 等；所有子配置继承。 |
-| `tsconfig.json` | `index.ts`、`src/**/*.ts`、`scripts/**/*.ts` | `NodeNext` → `dist/` | Host 入口与构建脚本；输出 `dist/index.js`、`dist/src/*.js`、`dist/scripts/*.js`，并生成 `.d.ts` 与 source map。排除 `client.ts` 与 `test`。 |
+| `tsconfig.json` | `index.ts`、`src/**/*.ts` | `NodeNext` → `dist/` | Host 入口与实现；输出 `dist/index.js`、`dist/src/*.js`，并生成 `.d.ts` 与 source map。排除 `client.ts` 与 `test`。 |
 | `tsconfig.client.json` | `client.ts` | `module: None` / `Classic` → `dist/client.js` | 使用 `DOM`、`DOM.Iterable` 类型；`types: []` 防止 Node 类型泄漏；不生成声明/source map；要求源码保持无 `import`/`export` 的浏览器脚本形态。 |
 | `tsconfig.test.json` | `src/**/*.ts`、`test/**/*.ts` | `NodeNext` → `build/` | 输出测试用编译产物，不进入 `dist/`；排除 `client.ts` 与入口 `index.ts`。 |
 
@@ -130,22 +130,20 @@
 - 角色内容哈希进入信任键，修改 `roles/*.md` 或引用关系会要求重新信任。
 - `live-smoke.yaml` 是真实 DSH 端到端验证夹具（README 中有说明），不是自动化测试依赖；它在当前工作区被信任的记录保存在 Host 状态文件中，不会随仓库迁移到其他机器。
 
-## 5. 构建产物与 DSH 兼容入口
+## 5. 构建产物与 DSH 入口解析
 
 构建数据流：
 
 ```text
-index.ts + src/*.ts + scripts/*.ts  --tsc tsconfig.json-->  dist/index.js + dist/src/*.js + dist/scripts/*.js
-client.ts                            --tsc tsconfig.client.json--> dist/client.js
-dist/scripts/write-entry-shims.js    --node-->  index.js（根目录，重新导出 dist/index.js）
-                                               client.js（根目录，复制 dist/client.js）
-test/*.ts + src/*.ts                 --tsc tsconfig.test.json--> build/**
+index.ts + src/*.ts  --tsc tsconfig.json-->          dist/index.js + dist/src/*.js
+client.ts            --tsc tsconfig.client.json-->   dist/client.js
+test/*.ts + src/*.ts --tsc tsconfig.test.json-->     build/**
 ```
 
 - `dist/` 是正式运行产物，`package.json` 的 `main`、`exports` 指向它；`dist/` 与 `build/` 均被 Git 忽略。从源码检出后必须执行 `npm.cmd run build`。
-- 根目录 `index.js` 与 `client.js` 是 `scripts/write-entry-shims.ts` 生成的**兼容入口，不是源码**：运行中的 DSH 可能缓存了迁移前解析到的旧入口路径（根目录 `index.js`/`client.js`），这两个文件让当前进程重载时仍能加载新构建；新启动的 DSH 或新解析会按包清单直接使用 `dist/`。不要手改，也不要在源码提交中删除生成逻辑。
-- `write-entry-shims.js` 从自身位置（`dist/scripts/`）向上两级定位包根；它由 `tsconfig.json` 一并编译，类型也受 `typecheck` 检查。
-- 每次修改 `src/`、`client.ts`、`index.ts` 或 `scripts/` 后：先 `npm.cmd run check`，再在 DSH 中重新加载插件并刷新页面；仅修改注释/文档时也建议跑一次完整检查确认无格式或配置破坏。
+- 包根目录只保留 TypeScript 源码与配置文件，不再生成同名 `index.js`/`client.js`。DSH 按 `package.json` 的 `main` / `exports` 从 `dist/` 解析 Host 入口和工作台脚本。
+- 历史兼容说明：TypeScript 迁移早期曾在包根目录生成兼容入口，以兼容已缓存旧路径的运行中 DSH；该方案现已移除。如果某个 DSH 进程在移除前启动并仍缓存旧入口，需要重启 DSH 一次，让它重新解析到 `dist/`；新启动的 DSH 不受影响。
+- 每次修改 `src/`、`client.ts` 或 `index.ts` 后：先 `npm.cmd run check`，再在 DSH 中重新加载插件并刷新页面；仅修改注释/文档时也建议跑一次完整检查确认无格式或配置破坏。
 
 ## 6. 严格 JSON 资源与 `.gitignore`
 
@@ -157,14 +155,15 @@ test/*.ts + src/*.ts                 --tsc tsconfig.test.json--> build/**
 
 1. 运行 `npm.cmd run check`（或 Linux/macOS 下 `npm run check`）：三套 tsconfig 类型检查、31 项测试（Windows 上 1 项符号链接用例跳过）、构建全部通过。
 2. 若改了 `cordis.patch.yml`、`package.json` 或 Host 运行时配置：在 DSH 插件管理器中对 `include:workflow-orchestrator` 执行 `set_plugin`（`enabled: true`）触发 profile 重组，确认返回 `application: applied`；必要时重启 DSH 让入口解析重新读取 `package.json`。
-3. 打开工作台确认侧边栏入口、工作区列表与定义列表可读；若修改了工作区 YAML/角色，重新审阅校验结果并按需信任新哈希。
-4. 若修改了工作流语义，用真实冒烟运行（`.dsh-plugin-workflow/workflows/live-smoke.yaml`）验证真实会话、命令门禁和人工审批成功；不要只依赖单元测试。
+3. 如果当前 DSH 进程在早期版本（包根目录曾生成 `index.js`/`client.js`）启动并缓存了旧入口，需重启 DSH 一次，使其按 `package.json` 解析到 `dist/index.js` / `dist/client.js`；之后正常构建与重载即可。
+4. 打开工作台确认侧边栏入口、工作区列表与定义列表可读；若修改了工作区 YAML/角色，重新审阅校验结果并按需信任新哈希。
+5. 若修改了工作流语义，用真实冒烟运行（`.dsh-plugin-workflow/workflows/live-smoke.yaml`）验证真实会话、命令门禁和人工审批成功；不要只依赖单元测试。
 
 ## 8. 注释维护约定
 
 - 新增或修改模块时，先更新文件头模块注释：职责、输入/输出、关键状态与不变量、外部边界与失败语义。
 - 公开导出（类型、函数、类、接口、RPC 方法）使用 JSDoc，注明参数、返回值、抛出的稳定错误码或副作用；私有复杂方法解释“为什么”和恢复/幂等假设，不给显然赋值逐行加注。
 - 注释以中文为主、保留英文标识符与错误码；注释必须与实现同步，行为变化时同一提交更新对应注释。
-- `dist/`、`build/` 与根目录 `index.js`、`client.js` 是生成物，不在生成物中手写注释；修改 `.ts`/`scripts/` 后重新构建即可。
+- `dist/`、`build/` 是生成物，不在生成物中手写注释；修改 `.ts` 后重新构建即可。
 
 相关文档：项目使用说明见 [README.md](../README.md)；完整设计约束与状态机说明见 [dsh-workflow-orchestrator-design.md](dsh-workflow-orchestrator-design.md)。

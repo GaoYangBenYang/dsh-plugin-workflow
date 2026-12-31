@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-从源码检出后，先安装依赖并构建：`npm.cmd install --ignore-scripts`，然后 `npm.cmd run build`（Linux/macOS 使用 `npm`）。`dist/` 和包根目录的生成入口不纳入 Git 版本控制。
+从源码检出后，先安装依赖并构建：`npm.cmd install --ignore-scripts`，然后 `npm.cmd run build`（Linux/macOS 使用 `npm`）。`dist/` 等构建产物不纳入 Git 版本控制。
 
 1. 安装并启用本插件，然后刷新 DSH 页面。
 2. 在侧边栏打开 **工作流**，选择目标工作区。
@@ -76,7 +76,7 @@ Host 自动对这个规范路径执行严格 Stage Result v1 校验，并把通�
 ## 配置说明
 
 - TypeScript 配置（`tsconfig*.json`）、DSH bundle patch（`cordis.patch.yml`）和冒烟工作流 YAML 都已在文件内带有维护注释；源码、测试和构建脚本也带有模块与关键流程注释。
-- `package.json`、`package-lock.json` 与 `locale/*.json` 是严格 JSON，不能写注释；其字段含义、运行时配置（`stateDir`、`gateOutputBytes`）、Host 状态存储、构建产物与生成入口的关系见 [docs/configuration.md](docs/configuration.md)。
+- `package.json`、`package-lock.json` 与 `locale/*.json` 是严格 JSON，不能写注释；其字段含义、运行时配置（`stateDir`、`gateOutputBytes`）、Host 状态存储、构建产物与入口解析的关系见 [docs/configuration.md](docs/configuration.md)。
 
 ## 开发与测试
 
@@ -94,7 +94,7 @@ npm.cmd run check
 - `client.ts`：工作台浏览器脚本源码。为避免宿主加载器限制，它不使用 ESM `import`/`export`，只通过 `window.__ModuleLoader__.load` 注册插件；React/DSH 注入边界在文件内声明了最小类型。
 - `test/*.ts`：使用 `node:test` 的自动化测试。`tsconfig.test.json` 将其编译到 `build/` 后执行。
 - `dist/`：`npm run build` 的产物，也是 `package.json` 的 `main`/`exports` 指向的运行时入口（`dist/index.js`、`dist/src/*.js`、`dist/client.js`）。修改源码后需要重新构建，再重载或重装插件。
-- 包根目录的 `index.js` 与 `client.js`：由 `npm run build` 生成的兼容入口，不是源码。`index.js` 只重新导出 `dist/index.js`，`client.js` 是 `dist/client.js` 的副本；用于兼容已经缓存了旧入口路径的运行中 DSH 进程，正常新启动的 DSH 会按 `package.json` 直接加载 `dist/`。
+- 包根目录只保留 TypeScript 源码与配置文件，不生成同名 JS。DSH 运行时入口和工作台脚本都由 `tsc` 输出到 `dist/`；如果当前 DSH 进程是在入口迁到 `dist/` 之前启动的，需要重启一次 DSH，让它按 `package.json` 重新解析入口。
 - `docs/configuration.md`：配置字段、构建产物、DSH 激活配置和 Host 运行时状态说明（README 的“配置说明”入口）。
 
 `tsconfig.base.json` 开启 `strict`、`noImplicitOverride`、`noFallthroughCasesInSwitch`、`noImplicitReturns`、`useUnknownInCatchVariables` 等严格选项；Host、Client 与测试分别使用 `tsconfig.json`、`tsconfig.client.json`、`tsconfig.test.json`。`npm run typecheck` 会同时检查三套配置，`npm run check` 依次执行类型检查、测试和构建。
