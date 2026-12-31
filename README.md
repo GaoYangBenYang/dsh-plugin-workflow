@@ -73,6 +73,11 @@ Host 自动对这个规范路径执行严格 Stage Result v1 校验，并把通�
 - 工件与 `result.json` 位于 Agent 可写的运行目录中，一律按不可信输入处理。Host 证据副本和审计哈希链保存在 Host 专属存储 `%DSH_HOME%/dsh-plugin-workflow/state.json`（或 `$DSH_HOME/dsh-plugin-workflow/state.json`），不写入工作区运行产物目录。
 - P0 只支持线性单链阶段、单 Windows/Linux 本地 Host、人工/产物/命令三类门禁；不支持并行、条件分支、可视化编辑和跨设备同步。
 
+## 配置说明
+
+- TypeScript 配置（`tsconfig*.json`）、DSH bundle patch（`cordis.patch.yml`）和冒烟工作流 YAML 都已在文件内带有维护注释；源码、测试和构建脚本也带有模块与关键流程注释。
+- `package.json`、`package-lock.json` 与 `locale/*.json` 是严格 JSON，不能写注释；其字段含义、运行时配置（`stateDir`、`gateOutputBytes`）、Host 状态存储、构建产物与生成入口的关系见 [docs/configuration.md](docs/configuration.md)。
+
 ## 开发与测试
 
 ```powershell
@@ -90,6 +95,7 @@ npm.cmd run check
 - `test/*.ts`：使用 `node:test` 的自动化测试。`tsconfig.test.json` 将其编译到 `build/` 后执行。
 - `dist/`：`npm run build` 的产物，也是 `package.json` 的 `main`/`exports` 指向的运行时入口（`dist/index.js`、`dist/src/*.js`、`dist/client.js`）。修改源码后需要重新构建，再重载或重装插件。
 - 包根目录的 `index.js` 与 `client.js`：由 `npm run build` 生成的兼容入口，不是源码。`index.js` 只重新导出 `dist/index.js`，`client.js` 是 `dist/client.js` 的副本；用于兼容已经缓存了旧入口路径的运行中 DSH 进程，正常新启动的 DSH 会按 `package.json` 直接加载 `dist/`。
+- `docs/configuration.md`：配置字段、构建产物、DSH 激活配置和 Host 运行时状态说明（README 的“配置说明”入口）。
 
 `tsconfig.base.json` 开启 `strict`、`noImplicitOverride`、`noFallthroughCasesInSwitch`、`noImplicitReturns`、`useUnknownInCatchVariables` 等严格选项；Host、Client 与测试分别使用 `tsconfig.json`、`tsconfig.client.json`、`tsconfig.test.json`。`npm run typecheck` 会同时检查三套配置，`npm run check` 依次执行类型检查、测试和构建。
 

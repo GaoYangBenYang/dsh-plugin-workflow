@@ -1,16 +1,34 @@
 {
+  // ==========================================================================
+  // 全项目共享的 TypeScript 严格编译基线（JSONC，tsc 支持注释）。
+  // Host（含构建脚本）、Client 与测试三套工程都 extends 此文件，
+  // 各自只覆盖运行环境相关的 module/lib/outDir 等差异。
+  // ==========================================================================
   "compilerOptions": {
+    // 目标语法与运行环境：当前 Node 24 与 DSH 桌面端使用的现代浏览器均支持 ES2022。
     "target": "ES2022",
+    // 基础标准库。Client 配置会额外加载 DOM / DOM.Iterable；Host 由 @types/node 提供 Node API 类型。
     "lib": ["ES2022"],
+    // 开启完整严格模式：strictNullChecks、noImplicitAny、strictPropertyInitialization 等全部生效。
     "strict": true,
+    // 重写父类成员时必须显式写出 override，防止重构时误覆盖。
     "noImplicitOverride": true,
+    // switch 分支禁止隐式贯穿，避免门禁/状态机分支漏写 return 或 throw。
     "noFallthroughCasesInSwitch": true,
+    // 有返回类型的函数必须在所有路径返回值，减少状态机遗漏分支。
     "noImplicitReturns": true,
+    // 同一模块的文件名大小写必须一致；在大小写敏感的文件系统上避免解析失败。
     "forceConsistentCasingInFileNames": true,
+    // 跳过第三方 .d.ts 的完整检查以加快编译；项目自身源码仍接受全部严格检查。
     "skipLibCheck": true,
+    // 允许与 CommonJS 依赖（Ajv、YAML 等）按默认导入方式互操作。
     "esModuleInterop": true,
+    // 每个文件必须能独立转译，不依赖跨文件类型推断；便于增量构建与后续接入其他工具。
     "isolatedModules": true,
+    // 保留普通 import 语法；是否生成 ESM 或脚本形态由各子配置的 module 决定。
     "verbatimModuleSyntax": false,
+    // catch 变量按 unknown 处理，必须通过 errorMessage/errorCode 等辅助函数收敛后才能访问。
+    // 说明：strict 已包含该选项，此处显式写出以提醒维护者不要随意读取 catch 变量的属性。
     "useUnknownInCatchVariables": true
   }
 }

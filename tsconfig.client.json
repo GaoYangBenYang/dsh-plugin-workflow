@@ -1,16 +1,32 @@
 {
+  // ==========================================================================
+  // Client 工作台的浏览器脚本编译配置。
+  // DSH 的客户端加载器期望一个普通浏览器脚本：通过 window.__ModuleLoader__.load
+  // 注册插件工厂，由 DSH 注入 React 等基础模块；它不是独立的 ESM 应用。
+  // 因此这里刻意使用 module: None，输出 dist/client.js（无 import/export 包装）。
+  // ==========================================================================
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    // module: None 表示不进行模块转换：client.ts 顶层不得出现 import/export。
+    // moduleResolution: Classic 与 None 搭配，仅用于类型解析；client.ts 没有 ESM 依赖，
+    // React 由宿主模块表在运行时提供，相关最小类型声明写在 client.ts 顶部。
     "module": "None",
     "moduleResolution": "Classic",
+    // 保持输出路径为 dist/client.js（package.json exports["./client"] 指向它）。
     "rootDir": ".",
     "outDir": "dist",
+    // 浏览器环境需要 DOM / DOM.Iterable 类型（HTMLElement、Event、ReadableStream、AbortController 等）。
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    // 不引入 Node 类型，避免 process/require/fs 等 Node API 泄漏进浏览器脚本；
+    // React 与 DSH 上下文的最小类型边界在 client.ts 顶部自行声明。
     "types": [],
+    // 客户端不作为类型库发布，无需生成声明文件与 source map，减小插件包的运行时体积。
     "declaration": false,
     "sourceMap": false,
+    // 对脚本形态（非模块）放宽 isolatedModules；client.ts 本身仍由严格模式检查全部类型。
     "isolatedModules": false,
     "verbatimModuleSyntax": false
   },
+  // 只编译工作台脚本；Host 与测试已有各自的配置。
   "include": ["client.ts"]
 }

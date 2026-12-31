@@ -1,13 +1,20 @@
-# dependencies
+# 依赖目录：由 npm install 生成，可从 package-lock.json 重建，不纳入版本控制。
 node_modules/
 
-# generated build output
+# 构建产物：由 npm run build 从 TypeScript 源码和 scripts/ 生成，可从源码重建。
+# - build/：测试编译输出（tsconfig.test.json）
+# - dist/：Host、Client 与构建脚本的正式输出（package.json main/exports 指向这里）
+# - /index.js、/client.js：scripts/write-entry-shims.ts 生成的包根兼容入口（不是源码，勿手改）
+# - *.tsbuildinfo：增量编译缓存
 build/
 dist/
 /index.js
 /client.js
 *.tsbuildinfo
 
-# workflow runtime artifacts
+# 工作流运行时产物：每个真实运行写入的 result.json、门禁证据快照与生成文件。
+# 这些内容可能包含本机绝对路径、命令输出或测试产物，不属于源码，不提交。
 .dsh-plugin-workflow/runs/
+
+# 本地日志
 *.log

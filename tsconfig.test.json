@@ -1,14 +1,24 @@
 {
+  // ==========================================================================
+  // 自动化测试的编译配置。
+  // 测试与 Host 源码一起使用 NodeNext 语义编译到 build/，再由 package.json 的
+  // test 脚本执行 `node --test build/test/*.test.js`。
+  // 输出单独放在 build/，不混入发布用 dist/，并且 build/ 已被 .gitignore 忽略。
+  // ==========================================================================
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    // 测试是 Node 端代码，使用与 Host 相同的 NodeNext 模块解析规则。
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    // 同时编译 src 与 test，保持相对导入路径（如 ../src/engine.js）在 build/ 中可解析。
     "rootDir": ".",
     "outDir": "build",
     "types": ["node"],
+    // 测试不需要发布类型声明；保留 source map，便于把测试失败堆栈映射回 .ts 源码。
     "declaration": false,
     "sourceMap": true
   },
+  // 只编译被测试覆盖的 Host 源码与测试夹具/用例；client.ts 与 DSH 入口 index.ts 不参与。
   "include": ["src/**/*.ts", "test/**/*.ts"],
   "exclude": ["node_modules", "dist", "build", "client.ts", "index.ts"]
 }

@@ -1,3 +1,14 @@
+# DSH bundle patch：由 package.json 的 dsh.bundle.patch 引用。
+# DSH 把下面这行插入当前 profile 的插件树；修改后需要通过插件管理器重载/重组 profile 才会生效。
+#
+# 字段说明：
+# - insert: 向插件树插入的条目列表。
+# - id: 插件管理器和 profile overlay 用来定位、启停该条目的稳定标识；
+#       在 profile 中对应 plugin_manager 的 include:workflow-orchestrator。
+# - name: 必须与 package.json 的 name 一致；DSH 据此解析 Host 入口（dist/index.js）
+#         以及工作台 Client 模块 id（dsh-plugin-workflow）。
+# - config: 传给 Host 插件 apply(ctx, config) 的配置对象。当前使用全部默认值（{}）；
+#           stateDir、gateOutputBytes 等字段与默认行为见 docs/configuration.md。
 - insert:
     - id: workflow-orchestrator
       name: dsh-plugin-workflow
