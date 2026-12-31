@@ -325,6 +325,10 @@ export class FakeSessions implements SessionAdapter {
   createRecords: CreateSessionRequest[];
   /** 每次 prompt 的请求参数副本（仅 sessionId/requestId/text）。 */
   promptRecords: PromptSessionRequest[];
+  /** 每次 ensureTitle 实际写入的新标题（相同 sessionId 重复相同标题会被去重，模拟用户标题的幂等语义）。 */
+  titleCalls: Array<{ sessionId: string; title: string }>;
+  /** sessionId → 已应用的用户标题；单独保存以免向事件流插入 session/title 事件改变既有 seq 断言。 */
+  sessionTitles: Map<string, string>;
   /** 当前故障注入钩子；恢复测试在重启前会清空。 */
   hooks: FakeSessionHooks;
   /** 是否声明支持按阶段覆盖模型；true 使定义校验不会报 model/unsupported。 */
@@ -341,6 +345,8 @@ export class FakeSessions implements SessionAdapter {
     this.cancelCalls = [];
     this.createRecords = [];
     this.promptRecords = [];
+    this.titleCalls = [];
+    this.sessionTitles = new Map();
     this.hooks = {};
     this.supportsModelOverride = true;
     this.onEvent = null;
@@ -433,6 +439,21 @@ export class FakeSessions implements SessionAdapter {
    */
   async ensureModel(_sessionId: string, _model: ModelOverride | undefined): Promise<void> {
     // Model overrides are not simulated by the fake adapter.
+  }
+
+  /**
+   * 模拟阶段会话标题写入（真实适配器对应 `sessionController.rename` 的用户标题事件）。
+   *
+   * 仅记录 titleCalls/sessionTitles，不向 events 追加 `session/title` 事件：既有恢复/事件
+   * 断言依赖 FakeSessions 的事件序号，直接插入标题事件会改变基线 seq。重复应用同一标题
+   * 时跳过，模拟真实适配器“已有用户标题则不重复写入”的幂等行为。
+   * @param sessionId 目标会话 id。
+   * @param title 引擎约定的会话标题（`<工作流名>_<阶段名>`）。
+   */
+  async ensureTitle(sessionId: string, title: string): Promise<void> {
+    if (this.sessionTitles.get(sessionId) === title) return;
+    this.sessionTitles.set(sessionId, title);
+    this.titleCalls.push({ sessionId, title });
   }
 
   /**

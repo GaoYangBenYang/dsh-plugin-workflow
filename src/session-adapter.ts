@@ -465,6 +465,58 @@ export class DshSessionAdapter implements SessionAdapter {
   }
 
   /**
+   * 为阶段会话设置 `<工作流名>_<阶段名>` 形式的固定用户标题（best-effort）。
+   *
+   * 行为与顺序：
+   * 1. 去除首尾空白；空标题直接忽略。若宿主未暴露 `sessionController.rename`，记录
+   *    warning 后返回（不阻断工作流创建/派发）。
+   * 2. 读取会话事件并查找最近一条 `session/title`：
+   *    - 若该标题的 `source.kind === 'user'`，说明标题已固定（本插件之前写入，或用户
+   *      手动改名），直接返回，避免恢复/重试重复追加事件或覆盖用户选择；
+   *    - 若只有自动标题（fallback/模型生成）或根本没有标题事件，则继续执行显式命名。
+   *    事件读取失败时仅记录 warning 并继续尝试 rename，由 rename 返回权威错误。
+   * 3. 调用 `controller.rename({ sessionId, title })`。DSH 负责清洗控制字符、折叠空白、
+   *    按配置的 `maxTitleBytes` 截断标题并追加 `session/title` 事件（之后用户消息不再触发
+   *    自动标题）。对超长的工作流名/阶段名，宿主可能返回截断后的标题；节点画布仍展示
+   *    完整约定标题，会话列表以 DSH 实际接受的标题为准。
+   *
+   * 幂等性：rename 自身没有 requestId；本方法以“已有用户标题即跳过”的方式保证在
+   * 同一会话的创建恢复路径上不会重复写入。异常交由调用方（引擎）按 best-effort 处理。
+   *
+   * @param sessionId 已创建/复用的阶段会话 id。
+   * @param title 期望的完整会话标题（`definitionName_stageName`）。
+   * @returns 成功写入或已存在用户标题时 resolve 的 Promise。
+   */
+  async ensureTitle(sessionId: string, title: string): Promise<void> {
+    const normalizedTitle = title.trim();
+    if (!normalizedTitle) return;
+    const rename = this.controller.rename;
+    if (typeof rename !== 'function') {
+      this.logger.warn?.(`workflow: SessionController.rename is unavailable; session ${sessionId} keeps its automatic title`);
+      return;
+    }
+    try {
+      const events = await this.readEvents(sessionId);
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const event = events[index];
+        if (!event || event.type !== 'session/title') continue;
+        const data = event.data as { source?: unknown } | undefined;
+        const source = data && typeof data.source === 'object' && data.source !== null
+          ? data.source as { kind?: unknown }
+          : undefined;
+        // 已有用户标题（本插件的约定标题或用户手动改名）不再覆盖。
+        if (source?.kind === 'user') return;
+        // 最近一条是自动标题：显式用户标题应取代它，继续 rename。
+        break;
+      }
+    } catch (error) {
+      // 空白新会话或瞬态读取失败时，仍尝试 rename；rename 会给出权威结果/错误。
+      this.logger.warn?.(`workflow: could not inspect session title for ${sessionId}: ${errorMessage(error)}`);
+    }
+    await rename.call(this.controller, { sessionId, title: normalizedTitle });
+  }
+
+  /**
    * 向 Session 派发任务提示词。
    *
    * 以 `mode: 'queue'` 入队（不 steer 正在进行的 turn），`requestId` 作为 DSH 的幂等键原样传递

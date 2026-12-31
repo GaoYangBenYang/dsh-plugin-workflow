@@ -42,6 +42,22 @@ export interface DshSessionCreateRequest {
   agentPreset?: string;
 }
 
+/** DSH `sessionController.rename` 的请求：目标 Session 与完整标题文本。 */
+export interface DshSessionRenameRequest {
+  /** 要重命名的 Session id。 */
+  readonly sessionId: string;
+  /** 用户标题；DSH 会清洗控制字符、折叠空白并按配置的 maxTitleBytes 截断。 */
+  readonly title: string;
+}
+
+/** DSH `sessionController.rename` 的返回值：实际接受的标题与持久化事件序号。 */
+export interface DshSessionRenameResult {
+  /** 经宿主规范化/截断后真正写入的标题。 */
+  readonly title: string;
+  /** `session/title` 事件在会话日志中的 seq。 */
+  readonly seq: number;
+}
+
 /**
  * 创建后单独选择的模型覆盖参数；字段与插件内部的 `ModelOverride` 对齐，
  * 由工作流定义经引擎快照后传入。`DshSessionController.selectModel` 会在此之上附加 `sessionId`。
@@ -77,6 +93,19 @@ export interface DshSessionController {
    * @throws DSH 创建失败时抛出，错误由适配层/引擎处理。
    */
   create(request: DshSessionCreateRequest): Promise<{ sessionId: string; agentPreset?: string }>;
+  /**
+   * 可选能力：为指定 Session 写入显式用户标题（`session/title`，source.kind='user'）。
+   *
+   * DSH 0.4.0-rc.1 的实现先 `resolveAgent(sessionId)` 确认会话存活，再调用
+   * `sessionTitle.rename(session, title)`：标题被规范化并按 `maxTitleBytes` 截断，
+   * 追加持久化事件并抑制后续自动标题生成。本能力缺失时，适配层 `ensureTitle`
+   * 会记录 warning 并跳过命名（不影响阶段创建/派发）。
+   *
+   * @param request 目标 Session 与标题。
+   * @returns 宿主实际接受的标题与事件 seq。
+   * @throws 会话不存在、标题规范化后为空、或部署未挂载 session-title 服务时抛出。
+   */
+  rename?(request: DshSessionRenameRequest): Promise<DshSessionRenameResult>;
   /**
    * 可选能力：为指定 Session 选择模型覆盖。缺失时适配层认为宿主不支持按阶段覆盖模型，
    * 定义校验会拒绝声明了 `model` 的阶段（`model/unsupported`）。

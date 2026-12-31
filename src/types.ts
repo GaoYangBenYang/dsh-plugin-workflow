@@ -1194,6 +1194,18 @@ export interface SessionAdapter {
   ensureModel?(sessionId: string, model: ModelOverride | undefined): Promise<void>;
   /** 可选：把空白阶段会话移动到阶段 cwd（`null`/`undefined` 表示无需处理）。 */
   ensureCwd?(sessionId: string, cwd: string | null | undefined): Promise<void>;
+  /**
+   * 可选：确保阶段会话的展示标题为工作流约定的 `<工作流名>_<阶段名>`。
+   *
+   * 引擎在会话创建/确认后、派发提示词前调用一次（该步骤是 best-effort：失败只记 warning，
+   * 不会让已创建的会话变成创建失败）。真实 DSH 实现通过 `sessionController.rename` 追加
+   * `session/title`（source.kind='user'）事件；若会话已有用户标题（包括本插件之前写入或
+   * 用户手动改名）则保持原样，避免恢复/重试时重复写入标题事件或覆盖用户改名。
+   *
+   * @param sessionId 已创建或复用的阶段会话 id。
+   * @param title 期望标题，格式为 `${definitionName}_${stageDef.name}`。
+   */
+  ensureTitle?(sessionId: string, title: string): Promise<void>;
   /** 以 `requestId` 幂等地发送任务 prompt。 */
   prompt(request: PromptSessionRequest): Promise<unknown>;
   /** 请求取消会话当前执行。 */

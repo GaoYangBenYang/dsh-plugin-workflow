@@ -2187,6 +2187,9 @@ export class WorkflowEngine {
    *    - `create`/确认过程抛错时进入异常对账：再次 `hasSession`，若会话其实已
    *      创建成功（例如 `create` 报错但实际落地，或并发创建），则重试
    *      `ensureModel`/`ensureCwd`；全部成功则视作已存在并清除错误，否则保留失败。
+   *    - 会话就绪后、回到锁内之前，best-effort 调用 `adapter.ensureTitle`，把会话标题固定为
+   *      `<definitionName>_<stageDef.name>`（如 `Demo flow_Design`）。该步骤发生在派发 prompt
+   *      之前，因此 DSH 的自动标题生成不会抢先写入；失败只记录 warning，不使阶段创建失败。
    * 2. 回到锁内二次校验（Run 仍存在、阶段仍 `creating`、当前尝试未变、仍为当前阶段、非终态），
    *    按结果落账：
    *    - 未就绪：尝试失败（`phase: 'create'`，错误码取异常码或
@@ -2220,6 +2223,8 @@ export class WorkflowEngine {
         workspaceRoot: run.workspaceRoot,
         stageId,
         stageCwd: stageDef.cwd,
+        // 会话标题约定：`<工作流名>_<阶段名>`；阶段名即用户视角的职责定位。
+        sessionTitle: `${run.definitionName}_${stageDef.name}`,
         sessionId: attempt.sessionId,
         agentPreset: stageDef.agentPreset,
         model: stageDef.model,
@@ -2269,6 +2274,15 @@ export class WorkflowEngine {
         } catch (modelError) {
           failure = modelError;
         }
+      }
+    }
+    // 会话标题属于展示元数据：适配器按 DSH 用户标题规则写入并保持幂等；失败仅告警，
+    // 不影响会话是否可用、也不阻断后续派发（宿主可能截断超长标题，节点画布仍显示完整约定名）。
+    if (ready) {
+      try {
+        await this.adapter.ensureTitle?.(snapshot.sessionId, snapshot.sessionTitle);
+      } catch (error) {
+        this.logger.warn?.(`workflow: setting session title failed for ${snapshot.sessionId}: ${errorMessage(error)}`);
       }
     }
     // 回锁内二次校验：快照可能已过期（命令取消/阶段推进/尝试更替），不满足则不提交。

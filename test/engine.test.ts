@@ -21,6 +21,8 @@
  *   都会让 verifyAudit 失败。
  * - 会话创建失败与人工重试：create 失败阶段只能人工重试，重试复用预分配的 sessionId 并只创建
  *   一个会话。
+ * - 会话标题：每个阶段会话在派发前按 `<工作流名>_<阶段名>` 设置固定标题（例如
+ *   `Demo flow_Design` / `Demo flow_Implement`），供工作台节点与 DSH 会话列表识别。
  *
  * 驱动模型提醒：startRun/approveGate/retryStage 等命令提交状态后，由 kick → queueMicrotask 的
  * 后台驱动异步推进（创建会话、prompt、对账、门禁）。因此测试在动作后用 waitFor 等待可观察状态，
@@ -716,4 +718,44 @@ test('manual retry after a session creation failure reuses the preallocated id a
   assert.equal(adapter.createCalls, 2);
   assert.equal(detail.run.stages.design.status, 'running');
   assert.equal(detail.actions.openSession, true);
+});
+
+// 场景：阶段会话的展示标题统一为 `<工作流名>_<阶段名>`。新阶段在创建/确认后、派发 prompt
+// 之前通过 adapter.ensureTitle 设置标题（真实 DSH 对应 sessionController.rename 写入的
+// source.kind='user' 的 session/title 事件），下游阶段按自己的阶段名生成标题；同一会话不会
+// 重复写入相同标题（FakeSessions 用 titleCalls/sessionTitles 记录，避免扰动事件 seq 断言）。
+test('stage sessions are titled with workflow name and stage responsibility', async (t) => {
+  const { workspace, engine, adapter } = await setup(t);
+  await writeArtifact(workspace, 'docs/demo-design.md', '# Design\n');
+  const run = await startDemo(engine);
+
+  await waitFor(() => adapter.promptCalls === 1, { label: 'first prompt' });
+  let detail = engine.getRun(run.id);
+  const designAttempt = detail.run.stages.design.attemptRecords[0];
+  assert.ok(designAttempt);
+  assert.deepEqual(adapter.titleCalls, [{ sessionId: designAttempt.sessionId, title: 'Demo flow_Design' }]);
+  assert.equal(adapter.sessionTitles.get(designAttempt.sessionId), 'Demo flow_Design');
+
+  // 完成首阶段自动门禁并批准人工门禁，触发下游 implement 阶段创建自己的会话。
+  await writeResult(workspace, run.id, 'design', 1, { artifacts: ['docs/demo-design.md'] });
+  adapter.completeLatest(designAttempt.sessionId);
+  await waitFor(() => engine.getRun(run.id).run.status === 'waiting_user', { label: 'first manual gate' });
+  detail = engine.getRun(run.id);
+  const manual = detail.run.stages.design.attemptRecords[0].gateResults[2];
+  await engine.approveGate({
+    runId: run.id,
+    workspaceId: 'ws_test',
+    expectedRevision: detail.run.revision,
+    gateEvaluationId: manual.gateEvaluationId,
+    commandId: cmd(),
+  });
+  await waitFor(() => adapter.promptCalls === 2, { label: 'second stage prompt' });
+
+  detail = engine.getRun(run.id);
+  const implementAttempt = detail.run.stages.implement.attemptRecords[0];
+  assert.ok(implementAttempt);
+  assert.deepEqual(adapter.titleCalls, [
+    { sessionId: designAttempt.sessionId, title: 'Demo flow_Design' },
+    { sessionId: implementAttempt.sessionId, title: 'Demo flow_Implement' },
+  ]);
 });

@@ -3,9 +3,11 @@
 // ===========================================================================
 //
 // 一、这个文件是什么
-//   整个工作台（侧边栏入口图标、定义/运行列表、详情面板、启动与取消弹窗、
-//   通知条、少量图标与全部样式）都在本文件内完成，不依赖其他前端模块、
-//   CSS 文件或 JSX 编译步骤。
+//   整个工作台（侧边栏入口图标、按工作区隔离的 canvas 画布、猫 Agent 工位节点、
+//   定义/阶段详情页、启动与取消弹窗、通知条、内联 SVG 图标与全部样式）都在本文件内
+//   完成，不依赖其他前端模块、CSS 文件、外部图片/字体/图标库或 JSX 编译步骤。
+//   外层主区域是一块可平移/缩放的无限画布：每个工作流阶段对应一个会话和一个
+//   SessionPod（黑猫在工位前的原创内联 SVG 小场景），节点详情才显示参数与运行操作。
 //
 // 二、构建与运行时约束（改动前务必阅读）
 //   1. 本文件由 tsc 以 `module: None` 单独编译：它不是 ESM/CJS 模块，顶层没有
@@ -17,10 +19,12 @@
 //   3. 没有 JSX：所有界面都通过 `h = React.createElement` 构造；组件是普通函数，
 //      直接调用 React Hooks，并返回 ReactElement 或 null。
 //   4. 样式全部位于下方 `const CSS` 模板字符串，经根节点内的 `<style>` 注入。
-//      类名统一 `dsh-workflow-` 前缀；颜色/边框/背景一律使用宿主注入的
-//      `--dsw-alias-*` CSS 变量（另有一个局部 `--dsw-workflow-radius`），不写死
-//      颜色，因此可随宿主的浅色/深色主题自动切换；响应式断点见 CSS 末尾的
-//      `@media (max-width: 860px)`。
+//      类名统一 `dsh-workflow-` 前缀；界面框架/文字/边框/背景优先使用宿主注入的
+//      `--dsw-alias-*` CSS 变量（另有局部 `--dsw-workflow-radius`），随浅色/深色主题
+//      自动切换。仅有两类有意写死的颜色：① 猫工位“mini office”插画与节点浅色卡面
+//      （奶白/暖灰、黑猫、蓝色显示器、彩色项圈，保证在深色画布上仍清晰温馨）；
+//      ② 少量插画状态色（成功绿、警告橙、失败红等）。这些固定色都保证与相邻文字
+//      的对比度，界面控件和正文仍使用宿主 token；响应式规则见 CSS 末尾媒体查询。
 //   5. 本文件只维护源码；编译产物（dist 等）由构建流程生成，不要直接修改。
 //
 // 三、DSH 注入的上下文（ctx: WorkflowClientContext）
@@ -35,15 +39,27 @@
 //   - ctx.uiWorkspace：`openSession(sessionId)` 让宿主切换到指定 Agent 会话；
 //     仅在 `sessions.open` RPC 成功返回 sessionId 后调用（见 openSession）。
 //
-// 四、页面结构（自上而下）
-//   `.dsh-workflow-root`
+// 四、页面结构（自上而下；不再渲染旧式左侧定义/运行列表）
+//   `.dsh-workflow-root`（撑满宿主主区域、纵向 flex、overflow hidden）
 //     ├─ <style>{CSS}
-//     ├─ header.dsh-workflow-header：品牌区 + 工作区下拉框 + 刷新按钮
-//     ├─ Notice 通知条（可选）：error 常驻 / success 5 秒自动消失
-//     ├─ .dsh-workflow-layout（CSS grid：左侧 274px 侧栏 + 自适应主区）
-//     │    ├─ aside.dsh-workflow-sidebar：定义列表（definitions）+ 运行列表（runs）
-//     │    └─ main.dsh-workflow-content：内容区，由 content 条件渲染为
-//     │        加载卡 / 错误卡 / Overview / DefinitionPanel / RunPanel
+//     ├─ header.dsh-workflow-header.dsh-workflow-topbar：品牌区 + 工作区/工作流/运行
+//     │    三个下拉选择 + 校验/信任徽章 + 刷新 + 工作流详情 + 启动运行主按钮
+//     ├─ main.dsh-workflow-main（flex 1、position relative、overflow hidden）
+//     │    ├─ Notice：绝对定位在画布/详情上方的浮层通知（error 常驻 / success 5 秒消失）
+//     │    ├─ CanvasStage（canvas 就绪时始终挂载；详情打开时 visibility 隐藏以保留视图）
+//     │    │    ├─ CanvasBackdrop：主题渐变 + 点阵网格 + 柔和装饰光斑
+//     │    │    ├─ viewport（原生 wheel 监听、空白拖拽平移）→ world（translate+scale）
+//     │    │    │    ├─ SVG 曲线连接：锚点 → 阶段 1 → 阶段 2 …
+//     │    │    │    ├─ DefinitionAnchor：工作流锚点节点（点击打开定义详情）
+//     │    │    │    └─ SessionPod × N：每个阶段一张猫工位节点卡（点击打开阶段详情）
+//     │    │    ├─ 缩放工具条（百分比 / + / − / 适应画布 / 重置布局）
+//     │    │    └─ 底部操作提示（仅在画布宽度足够、不拥挤时出现）
+//     │    ├─ RunDock：左下角运行控制条（状态、短 runId、revision、暂停/恢复/取消）
+//     │    ├─ runError 浮层卡片（运行详情加载失败时，不遮挡阶段节点）
+//     │    ├─ CanvasStateCard：加载/无工作区/无定义/定义无效/错误时的居中浮层卡片
+//     │    └─ DetailView（detailView 非空时覆盖画布）：面包屑/返回按钮 + 节点标题 +
+//     │         会话标题 + 徽章 + 当前 run + 打开会话；定义详情复用 DefinitionPanel，
+//     │         阶段详情有运行时复用 RunPanel，无运行时使用只读阶段参数视图
 //     ├─ StartModal（startTarget 非空时）：启动运行、填写 inputs
 //     └─ CancelModal（askCancel 为真时）：取消运行二次确认
 //
@@ -65,6 +81,13 @@
 //   - 写操作成功（runCommand）和操作失败（handleError）也会 `triggerReload`，
 //     保证列表/详情与服务端对齐；启动成功（submitStart）另外直接写入返回的
 //     运行详情并选中新运行。
+//   - 画布选择上下文：workspaceId → definitions + runs（均限定当前工作区）；
+//     selectedDefinitionId → 画布节点（来自该定义 YAML）；selectedRunId → 运行详情与
+//     RunDock。运行候选 `definitionRuns` 由 `runs` 过滤定义并按 updatedAt 倒序排序，
+//     默认选最新 run（无运行则 null）；顶部运行下拉只列出这些候选。
+//   - canvas 节点不必等待 runDetail：定义有效时即可渲染阶段（无运行时为“待运行”打盹
+//     姿态）；runDetail 仅用于覆盖阶段状态/门禁进度/会话短 id 与运行操作。定义无效
+//     （ok:false 或无 definition）时不渲染节点，改在画布上层显示错误摘要卡片。
 //
 // 六、状态与竞态防护（维护时最需要小心的部分）
 //   - 取消标记：三个数据加载 effect 都用局部 `cancelled` 布尔量；依赖变化或
@@ -74,15 +97,32 @@
 //   - `previousWorkspaceRef`：记录上一次真正加载的工作区 id。仅当 workspaceId
 //     发生变化时才 `setLoading(true)` 进入全屏 loading 并清空错误；由 SSE/
 //     轮询/命令成功触发的后台刷新（reload 变化而 workspaceId 不变）不会切换
-//     loading，也不会先清空 definitions/runs，使列表保持挂载，不抢焦点、不跳滚动。
+//     loading，也不会先清空 definitions/runs，使定义/运行数据与画布节点保持挂载。
 //   - `loadedRunIdRef`：记录当前详情已加载到哪个 run。首次切换到新 run 时才清
 //     空旧详情/错误；同一 run 的后台刷新会保留现有详情直到新响应回来，避免闪白
 //     与焦点丢失。响应还必须满足 `value.run.id === selectedRunId` 才写入，
 //     防止旧请求/错误响应覆盖当前选择；渲染层再用
 //     `runDetail.run.id === selectedRunId` 做最后一道校验。
-//   - 选择切换：selectWorkspace 和列表点击会显式重置下游选择（定义/运行/阶段）、
-//     旧详情、错误与反馈/重试文案；`[workspaceId, selectedDefinitionId,
-//     selectedRunId]` 变化时把内容区 scrollTop 归零。
+//   - 运行选择回退（两个 effect，顺序/依赖很关键）：
+//       * 定义变化 effect（仅依赖 selectedDefinitionId）：关闭旧详情/阶段/受控输入，
+//         并从当前 runs 中为新定义选最新 run（若当前 run 仍属于该定义则保留）；
+//       * 列表刷新 effect（依赖 [runs, selectedDefinitionId]，不依赖 selectedRunId）：
+//         读取 selectedRunIdRef，当前 run 仍在当前定义的 runs 中则保留，否则回退最新
+//         或 null；运行被移除时关闭阶段详情并清空反馈/重试。故意不依赖 selectedRunId，
+//         否则 submitStart 刚选中新 run、runs 列表尚未 reload 时会把新选择误判为失效。
+//   - 选择切换：selectWorkspace / selectDefinition / selectRun / 节点点击会显式重置
+//     下游选择、详情页 detailView、阶段、反馈/重试文案与旧错误；切工作区额外清空弹窗、
+//     通知、细节状态，并关闭旧详情。详情页滚动容器在 detailView/工作区/定义/运行变化时
+//     把 scrollTop 归零（不含 reload，后台刷新保留滚动位置）。
+//   - 详情页视图：`detailView` 为 null/definition/stage；打开详情时 CanvasStage 不卸载，
+//     只由 `isHidden` 设置 visibility:hidden，视图与节点位置保留在内存中；详情内切换
+//     阶段（RunPanel 时间线）同步 detailView.stageId 与 selectedStageId；定义移除该阶段
+//     时自动关闭阶段详情。Escape 关闭详情只注册在详情打开期间，弹窗打开时凭
+//     dialogOpenRef 让位给 Modal 自己的 Escape 处理；从画布打开详情时焦点移到返回按钮。
+//   - 画布状态：CanvasStage 以 `workspaceId|definitionId` 为 key 重新挂载；挂载时从
+//     localStorage 读取该上下文的 view 与阶段位置，缺失时自动 fit。拖拽/平移用 window
+//     pointermove/up，超过 5px 才算拖拽；拖拽后的 click 由 suppressClickUntilRef 时间窗抑制。滚轮用
+//     原生 non-passive 监听并 preventDefault；视图写入防抖（滚轮 160ms）或结束时落盘。
 //   - 幂等与并发：每次写操作都用 `newCommandId()` 生成新的幂等 commandId；
 //     运行相关命令带 `expectedRevision`（来自当前 runDetail），定义信任/启动带
 //     `expectedDefinitionHash`。若服务端返回 `run/revision-conflict`，
@@ -90,7 +130,8 @@
 //     写操作，而是让用户基于新 revision 再做决定。
 //   - 通知：成功通知 5 秒后自动关闭（notice effect 只对 kind='success' 设时器，
 //     notice 对象变化会重置计时）；错误通知常驻，需手动 Dismiss 或被新通知替换；
-//     切换工作区时清空 notice。加载失败与运行操作失败分别显示在错误卡或通知条。
+//     切换工作区时清空 notice。工作区/列表错误显示在画布居中错误卡；运行详情错误显示
+//     在画布上方小错误卡（不遮挡节点；详情内由参数视图 callout 展示）；操作失败走通知条。
 //
 // 七、主要用户流程
 //   - 信任：DefinitionPanel 展示定义/源文件哈希、门禁命令、阶段策略、写入范围与
@@ -98,11 +139,19 @@
 //     （expectedDefinitionHash + commandId）→ 成功后清空勾选并 reload，列表中的
 //     trusted 徽标随之刷新；撤销走 `definitions.revokeTrust`（同样带哈希与
 //     commandId）。定义 id 或其 definitionHash 变化时自动取消勾选。
-//   - 启动：只有定义 ok 且 trusted、且工作区没有 activeRun 时才可点击启动 →
-//     StartModal 填 inputs → 前端校验 required（trim 后非空）→ `runs.start`
-//     （inputs、expectedDefinitionHash、commandId）→ 成功后关闭弹窗、选中新 run
-//     及其 currentStageId、写入返回详情、显示 started 通知并 reload；失败时由
-//     StartModal 捕获并把 friendlyError 显示在弹窗内，弹窗不关闭。
+//   - 画布操作：顶部栏选工作区/工作流/运行；“工作流详情”或锚点打开定义详情（信任/
+//     审阅/校验错误）；点击阶段节点（或 Enter/Space）打开阶段详情（有运行状态时复用
+//     RunPanel，否则只读参数视图）；返回按钮或 Escape 回到画布。空白拖拽平移、滚轮以
+//     指针为中心缩放（0.35–2）、节点拖拽改位置（5px 阈值）、工具条 +/−/百分比/适应画布/
+//     重置布局；运行控制条在左下（暂停/恢复/取消，取消仍走二次确认弹窗）。
+//   - 启动：只有定义 ok 且 trusted、且工作区没有 activeRun 时才真正打开 StartModal →
+//     填 inputs → 前端校验 required（trim 后非空）→ `runs.start`
+//     （inputs、expectedDefinitionHash、commandId）→ 成功后关闭弹窗、回到画布、选中新
+//     run 及其 currentStageId、写入返回详情、显示 started 通知并 reload；失败时由
+//     StartModal 捕获并把 friendlyError 显示在弹窗内，弹窗不关闭。顶部“启动运行”在定义
+//     无效/未信任时仍可点击：打开定义详情并显示明确通知（引导审阅/查看校验错误）；有
+//     activeRun 时只提示 workspaceBusy（附短 runId）。阶段参数视图在已信任且无 activeRun
+//     时也提供同一启动入口（仍走 requestStart → StartModal）。
 //   - 人工门禁：RunPanel 仅在正在查看 currentStage、最新 attempt 的人工门禁
 //     result 为 pending、且 detail.actions.approve 为真时显示反馈框与批准/拒绝
 //     按钮。批准可留空反馈；拒绝必须填写（按钮禁用 + 前端校验 + 后端
@@ -113,42 +162,57 @@
 //     原因 trim 后非空才能点击（按钮禁用）；`stages.retry` 携带 reason、
 //     targetAttempt（当前阶段已累计的 attempts 数）、expectedRevision、commandId，
 //     成功后清空 retryReason 并写入返回详情。
-//   - 暂停/恢复/取消：按 detail.actions.pause/resume/cancel 显示对应按钮；
-//     pause/resume 直接走 runCommand；cancel 先打开 CancelModal，由用户确认后
-//     才执行 `runs.cancel`，成功后关闭弹窗；三者成功都会 setRunDetail 覆盖为最新详情，
-//     并触发 reload 校准列表。
+//   - 暂停/恢复/取消：RunDock 与 RunPanel 都按 detail.actions.pause/resume/cancel 显示
+//     对应按钮（RunDock 仅在有已校验 runDetail 时显示操作；取消另外排除 succeeded/
+//     cancelled 状态）；pause/resume 直接走 runCommand；cancel 先打开 CancelModal，由
+//     用户确认后才执行 `runs.cancel`，成功后关闭弹窗；三者成功都会 setRunDetail 覆盖为
+//     最新详情，并触发 reload 校准列表。
 //   - 打开会话：RunPanel 按本地推导的 `stageCanOpen`（最新 attempt 已创建 session、
 //     未处于 create 失败相位、stage.sessionIds 包含该 session、stage 状态不是
 //     pending/creating）显示“打开会话”；`sessions.open({ runId, stageId })`
 //     成功后调用 `ctx.uiWorkspace.openSession(value.sessionId)` 让宿主切换会话。
-//   - 错误：加载类错误在内容区渲染 loadErrorCard（带刷新按钮，role=alert）；
-//     操作类错误被 runCommand/handleError 转成 Notice；弹窗内校验/启动错误在
-//     弹窗内就地显示。`run/not-found` 在加载详情时被视为运行已不存在，静默清空
-//     选择；`run/revision-conflict` 走专门文案。
+//   - 错误：工作区/列表加载错误在画布上层渲染 CanvasStateCard（带刷新按钮，role=alert）；
+//     运行详情加载错误在画布上方显示小错误卡（详情内由参数视图 callout 带重试）；操作类
+//     错误被 runCommand/handleError 转成 Notice；弹窗内校验/启动错误在弹窗内就地显示。
+//     `run/not-found` 在加载详情时被视为运行已不存在，静默清空选择并关闭阶段详情；
+//     `run/revision-conflict` 走专门文案。定义无效（ok:false）时画布中央卡片列出校验错误
+//     摘要，并提供“查看校验错误”打开定义详情与刷新按钮。
 //
 // 八、i18n / 主题 / 无障碍
 //   - 文案集中在 `MESSAGES.en` / `MESSAGES.zh`，key 多为 camelCase 语义名，状态类
 //     key（pending、running、succeeded 等）直接作为 `t(status)` 的查询 key；
 //     `translate` 先按 locale 前缀选语言，缺失时回退英文，再缺失回退 key 本身，
 //     并替换 `{name}` 占位符。新增状态/错误码需同时补齐 en 与 zh。
-//   - 主题：只用宿主 `--dsw-alias-*` 变量与 `color-mix` 派生状态色；徽标/横幅用
-//     `data-tone`/`data-kind`/`data-trusted` 驱动颜色，字体与圆角沿用宿主。
-//   - 无障碍：header/aside/main/section 语义化；工作区选择、侧栏、弹窗、阶段组
-//     都有 aria-label；列表用 aria-current，阶段卡用 aria-pressed；错误用
-//     role=alert、状态提示用 role=status；内容区 aria-busy；交互元素使用原生
-//     button/textarea/input/select 并保留 focus-visible 轮廓；图标 aria-hidden；
-//     反馈框与重试原因有 label（反馈 label 用 sr-only）；Modal 有 role=dialog、
-//     aria-modal、aria-label，并实现初始焦点、Tab 焦点陷阱、Escape 关闭与关闭后
-//     还原焦点。注意：Modal 未锁定 body 背景滚动（没有 overflow 锁），只通过
-//     遮罩与焦点陷阱隔离交互；如需锁定须另行实现。
+//   - 主题：框架/文字/边框/背景使用宿主 `--dsw-alias-*` 变量与 `color-mix` 派生状态色；
+//     徽标/横幅/节点用 `data-tone`/`data-kind`/`data-trusted`/`data-pose` 驱动颜色。猫工位
+//     插画与节点浅色卡面使用固定暖色 mini office 调色板（与深色画布形成温馨对比）；状态
+//     色、徽章文字均按对比度挑选，界面控件仍走主题 token。画布背景在浅色/深色主题下都
+//     由 token 派生渐变/点阵/光斑。
+//   - 无障碍：header/main/section 语义化；工作区/工作流/运行下拉、画布工具条、RunDock、
+//     弹窗、阶段组都有 aria-label；锚点为原生 button + aria-label；阶段节点为 role=button、
+//     tabIndex=0，Enter/Space 打开详情，aria-label 描述阶段/状态/会话名；SVG 插画
+//     aria-hidden，状态语义完全由文字徽章/flag/aria-label 承担；加载/空态用 role=status，
+//     错误/无效定义用 role=alert；main 在写操作/加载中 aria-busy；交互元素保留
+//     focus-visible 轮廓；图标 aria-hidden；反馈框与重试原因有 label（反馈 label 用
+//     sr-only）；Modal 有 role=dialog、aria-modal、aria-label，并实现初始焦点、Tab 焦点
+//     陷阱、Escape 关闭与关闭后还原焦点；详情页返回按钮在打开详情时接收焦点，Escape 返回
+//     画布（弹窗优先）。注意：Modal 未锁定 body 背景滚动；但工作台根节点撑满主区域并
+//     overflow:hidden，画布用内部平移/缩放，详情页与弹窗各自内部滚动，不产生整页滚动条。
+//   - 动效：猫工位动画只使用 CSS（paw 敲击、尾巴摆动、zzz 漂浮、扫描线、进度条、星光、
+//     蒸汽、重试旋转、警示抖动等）；`prefers-reduced-motion: reduce` 下统一关闭动画与
+//     过渡（并隐藏扫描线）。拖拽/缩放不使用动画，减少晕动并保持跟手。
 //
 // 九、维护约定
 //   - 本文件用注释分段组织：React 运行时边界 → DSH/RPC/数据模型 → 组件 props →
-//     事件与工具函数 → 通用组件 → 样式 → 业务组件 → SSE Hook → Workbench →
-//     插件注册。新增代码请沿用对应分区与中文 JSDoc。
+//     事件与工具函数 → 通用组件 → 样式 → 业务组件 → 画布模型/持久化 → 原创猫 SVG →
+//     节点组件 → CanvasStage → 详情页组件 → SSE Hook → Workbench → 插件注册。新增代码
+//     请沿用对应分区与中文 JSDoc。
 //   - 修改数据流/竞态逻辑时，同步检查上方第六节与相关 effect 内联注释；改动
 //     组件 props 时同步对应 interface 的 JSDoc；新增 RPC 字段/错误码时同步
 //     `WorkflowRpcParams`、`friendlyError` 与 `MESSAGES`。
+//   - 修改节点尺寸/间距时同步 CSS 与 CANVAS_ANCHOR_*/CANVAS_POD_*/CANVAS_STAGE_STEP
+//     常量（fit 与连线依赖这些常量）；新增猫姿态时同步 CatPose、CAT_PALETTES、
+//     CatWorkstation 的屏幕/表情/前后爪/漂浮图形与 deriveStageNodeState 映射。
 //   - 不要用忽略类型检查的指令或宽泛类型绕过严格检查，也不要通过 import/export
 //     重构本文件（见第二节）。
 // ===========================================================================
@@ -220,7 +284,9 @@ type Ref<T> = MutableRefObject<T | null> | RefObject<T>;
  * - 常见 HTML/ARIA/data-* 属性显式列出，方便检索；
  * - 末尾索引签名 `[attribute: string]: unknown` 允许传入尚未声明的普通属性
  *  （例如 'aria-controls'、'data-*'），这是避免为每个标签写完整 DOM 类型的关键；
- * - `onClick`/`onMouseDown` 只声明了本文件用到的鼠标事件；
+ * - `onClick`/`onMouseDown` 只声明了本文件用到的鼠标事件；画布拖拽/节点键盘打开另加
+ *   `onPointerDown`/`onKeyDown`（使用 DOM 原生事件类型的最小属性面，React 运行时传入的
+ *   SyntheticEvent 同样满足这些属性）；
  * - 需要被 React 严格检查的事件请加专用 Attributes 重载（如 input/textarea/select/form）。
  */
 interface CommonElementAttributes {
@@ -237,6 +303,8 @@ interface CommonElementAttributes {
   htmlFor?: string;
   onClick?: (event: MouseEvent) => void;
   onMouseDown?: (event: MouseEvent) => void;
+  onKeyDown?: (event: KeyboardEvent) => void;
+  onPointerDown?: (event: PointerEvent) => void;
   'aria-label'?: string;
   'aria-hidden'?: string | boolean;
   'aria-pressed'?: string | boolean;
@@ -281,16 +349,21 @@ interface DivAttributes extends CommonElementAttributes {
   ref?: Ref<HTMLDivElement>;
 }
 
-/** 带 ref 的 main：内容区用 ref 在切换选择时重置滚动位置。 */
+/** 带 ref 的 main（保留最小类型声明；当前画布主区域不直接挂 ref，详情滚动由 div ref 承担）。 */
 interface MainAttributes extends CommonElementAttributes {
   ref?: Ref<HTMLElement>;
+}
+
+/** 带 ref 的 button：详情页返回画布按钮在打开详情时接收初始焦点。 */
+interface ButtonAttributes extends CommonElementAttributes {
+  ref?: Ref<HTMLButtonElement>;
 }
 
 /**
  * React.createElement 的最小重载集合（本文件别名 h）。
  * 重载顺序决定类型推导：
  *   1. Fragment；
- *   2. 需要专用属性/事件类型的原生元素：input/textarea/select/form/div/main；
+ *   2. 需要专用属性/事件类型的原生元素：input/textarea/select/form/div/main/button；
  *   3. 普通字符串标签（button/span/section/h1/pre/details 等）走通用属性；
  *   4. 函数组件走 ComponentType<P>，并允许附加 key。
  * 新增带 ref 或特殊事件的标签时，应像 div/main 一样补 *Attributes 与重载；
@@ -304,6 +377,7 @@ interface CreateElement {
   (type: 'form', props?: FormAttributes | null, ...children: ReactNode[]): ReactElement;
   (type: 'div', props?: DivAttributes | null, ...children: ReactNode[]): ReactElement;
   (type: 'main', props?: MainAttributes | null, ...children: ReactNode[]): ReactElement;
+  (type: 'button', props?: ButtonAttributes | null, ...children: ReactNode[]): ReactElement;
   (type: string, props?: CommonElementAttributes | null, ...children: ReactNode[]): ReactElement;
   <P extends object>(type: ComponentType<P>, props?: (P & { key?: Key }) | null, ...children: ReactNode[]): ReactElement;
 }
@@ -423,27 +497,46 @@ interface ManualGateDefinition {
 type WorkflowGateDefinition = ArtifactGateDefinition | CommandGateDefinition | ManualGateDefinition;
 
 /**
+ * 阶段级模型覆盖（Host 校验后随定义快照返回；画布阶段参数只读展示）。
+ * provider/model 必填；reasoningEffort/maxTokens 可选并由 DSH 解释，工作流只透传。
+ */
+interface WorkflowModelOverride {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+  maxTokens?: number;
+}
+
+/**
  * 阶段定义。
  * - id：阶段唯一标识（运行状态 run.stages 的 key、StageFlow 的 key/选中值）；
- * - name：展示名；
+ * - name：展示名，也是“工作流名_阶段名”会话标题定位的一部分；
  * - role：角色名，对应 definition item 的 roleHashes（信任绑定角色内容哈希）；
- * - prompt：展示在定义详情的阶段卡片中；
+ * - agentPreset/model：可选 Agent Preset 与模型覆盖（画布阶段参数只读展示）；
+ * - prompt：展示在定义详情与阶段参数详情中；
+ * - cwd：阶段工作目录（工作区相对路径，默认 '.'），阶段参数详情展示；
  * - timeoutMs/maxAttempts/backoffMs：超时与重试策略，定义详情中展示；
  * - freshSessionOnRetry：为 true 时展示“每次重试使用新会话”；
  * - writeScope：声明的写入范围，仅提示、不是沙箱，定义详情中 JSON 序列化展示；
- * - gates：门禁定义数组，顺序决定 gateIndex。
+ * - gates：门禁定义数组，顺序决定 gateIndex；
+ * - onSuccess：下一阶段 id（P0 仅线性链；画布按定义顺序渲染，不据此重新连线）。
+ * 字段均为可选扩展或 Host 新契约字段，保持与旧定义/旧 Host 快照兼容。
  */
 interface WorkflowStageDefinition {
   id: string;
   name: string;
   role?: string;
+  agentPreset?: string;
+  model?: WorkflowModelOverride;
   prompt: string;
+  cwd?: string;
   timeoutMs: number;
   maxAttempts: number;
   backoffMs: number;
   freshSessionOnRetry?: boolean;
   writeScope?: string[];
   gates: WorkflowGateDefinition[];
+  onSuccess?: string;
 }
 
 /** 工作流定义本体（来自 YAML 解析产物，随定义项和运行详情返回）。 */
@@ -640,6 +733,7 @@ interface WorkflowRunStage {
  * - definitionId/definitionName/definitionVersion/definitionHash：运行时绑定的定义快照
  *   信息，头部与元信息区展示，definitionHash 可见于运行详情；
  * - definition：运行时使用的定义快照（阶段流程、门禁、输入等展示依据）；
+ * - inputs：启动时解析并校验的输入键值表（阶段参数详情“运行输入”展示用）；
  * - status/currentStageId/revision/updatedAt/failure：状态徽标、当前阶段、乐观并发
  *   revision（所有运行命令的 expectedRevision 来源）、更新时间、失败横幅；
  * - stages：按阶段 id 索引的运行时状态；
@@ -656,6 +750,7 @@ interface WorkflowRun {
   workspaceId: string;
   workspaceTitle?: string;
   definition: WorkflowDefinition;
+  inputs?: Record<string, string>;
   status: string;
   currentStageId: string;
   revision: number;
@@ -664,7 +759,7 @@ interface WorkflowRun {
   stages: Record<string, WorkflowRunStage>;
 }
 
-/** 运行列表项摘要（`runs.list`）；侧栏运行列表展示，并用于计算 activeRun（是否忙碌）。 */
+/** 运行列表项摘要（`runs.list`）；用于运行下拉、默认选择、RunDock 摘要与 activeRun（是否忙碌）。 */
 interface WorkflowRunSummary {
   id: string;
   definitionId: string;
@@ -1037,12 +1132,6 @@ interface RunPanelProps {
   onAskCancel: () => void;
 }
 
-/** 空态/引导卡：没有工作区时提示先添加工作区，否则提示从左侧选择定义或运行。 */
-interface OverviewProps {
-  t: Translate;
-  hasWorkspace: boolean;
-}
-
 /** 侧边栏入口图标 props：size 缺省 18；由宿主通过 sidebar.panellist Slot 传入。 */
 interface NavIconProps {
   size?: number;
@@ -1231,6 +1320,76 @@ window.__ModuleLoader__.load({
         revision: 'Revision',
         actorUser: 'User',
         actorHost: 'Host',
+        // —— canvas 画布工作台 ——
+        canvasTitle: 'Workflow canvas',
+        canvasSubtitle: 'One session per stage, orchestrated by the Host',
+        canvasLabel: 'Workflow stage canvas',
+        canvasToolsAria: 'Canvas tools',
+        canvasHintPan: 'Drag to pan',
+        canvasHintZoom: 'Scroll to zoom',
+        canvasHintDrag: 'Drag nodes',
+        canvasHintClick: 'Click for details',
+        zoomIn: 'Zoom in',
+        zoomOut: 'Zoom out',
+        fitView: 'Fit to canvas',
+        resetLayout: 'Reset layout',
+        resetLayoutTitle: 'Restore default node positions and fit the canvas',
+        workflowSelect: 'Workflow',
+        runSelect: 'Run',
+        selectRunPlaceholder: 'No run selected',
+        noRunForDefinition: 'No runs for this workflow yet.',
+        notStarted: 'Not started',
+        startInvalid: 'Fix the validation errors before starting this workflow.',
+        definitionDetail: 'Workflow details',
+        stageDetail: 'Stage details',
+        backToCanvas: 'Back to canvas',
+        openWorkflowDetails: 'Open workflow details',
+        viewValidationErrors: 'Review validation errors',
+        anchorEyebrow: 'Workflow definition',
+        anchorCta: 'Review gates & trust',
+        anchorTrustedCta: 'Inspect definition',
+        nodeAria: '{name}, {status}, session {session}',
+        nodeTitle: 'Drag to arrange · Click for details',
+        roleLabel: 'Role',
+        gateMix: '{auto} auto · {manual} manual',
+        gateProgress: 'Gates {passed}/{total} passed',
+        attemptsWithMax: '{attempts}/{max} attempts',
+        runDockAria: 'Run controls',
+        runDockLoading: 'Loading run…',
+        canvasNoWorkspaceTitle: 'No workspace selected',
+        canvasNoWorkspaceHint: 'Open a workspace in DSH, then come back here to draw its workflows.',
+        canvasNoDefinitionTitle: 'Choose a workflow',
+        canvasNoDefinitionHint: 'Pick a workflow definition above to draw its stage canvas.',
+        canvasLoadErrorTitle: 'The canvas could not load',
+        loadingCanvas: 'Loading canvas…',
+        invalidDefinition: 'Workflow definition is invalid',
+        invalidCardHint: 'Stages stay hidden until the definition passes validation. Review the errors, fix the YAML, then refresh.',
+        validationSummary: '{count} validation issues',
+        invalidNoDetails: 'The definition could not be parsed. Open the workflow details for more information.',
+        stageParameters: 'Stage parameters',
+        stageParametersSub: 'Read-only snapshot from the workflow definition',
+        noRunYetTitle: 'This stage has not run yet',
+        noRunYetHint: 'No session exists for this stage. Start a run to create it; the parameters below come from the workflow definition.',
+        runLoadingTitle: 'Loading run details',
+        runLoadingHint: 'Showing the workflow definition snapshot until the run state arrives.',
+        runLoadFailedTitle: 'Run details failed to load',
+        stagePrompt: 'Prompt template',
+        agentPreset: 'Agent preset',
+        modelOverride: 'Model override',
+        modelNone: 'Host default',
+        reuseSession: 'Reuse latest session',
+        stageIdLabel: 'Stage ID',
+        sessionTitle: 'Session title',
+        workflowInputsTitle: 'Workflow input definitions',
+        runInputsTitle: 'Run inputs',
+        noInputsDeclared: 'This workflow declares no inputs.',
+        noRunInputs: 'No run has started yet, so there are no run inputs.',
+        runInputsEmpty: 'This run started with no inputs.',
+        inputType: 'Type',
+        defaultValue: 'Default',
+        notProvided: 'Not provided',
+        stageNotFound: 'This stage is no longer part of the workflow.',
+        notTrustedCalloutTitle: 'Trust is required before starting',
       },
       zh: {
         nav: '工作流',
@@ -1384,6 +1543,76 @@ window.__ModuleLoader__.load({
         revision: '修订',
         actorUser: '用户',
         actorHost: 'Host 编排器',
+        // —— canvas 画布工作台 ——
+        canvasTitle: '工作流画布',
+        canvasSubtitle: '每个阶段一个会话，由 Host 确定性编排',
+        canvasLabel: '工作流阶段画布',
+        canvasToolsAria: '画布工具',
+        canvasHintPan: '拖动画布平移',
+        canvasHintZoom: '滚轮缩放',
+        canvasHintDrag: '拖拽节点调整位置',
+        canvasHintClick: '点击节点查看详情',
+        zoomIn: '放大',
+        zoomOut: '缩小',
+        fitView: '适应画布',
+        resetLayout: '重置布局',
+        resetLayoutTitle: '恢复默认节点位置并适应画布',
+        workflowSelect: '工作流',
+        runSelect: '运行',
+        selectRunPlaceholder: '未选择运行',
+        noRunForDefinition: '此工作流还没有运行记录。',
+        notStarted: '待运行',
+        startInvalid: '请先修正校验错误再启动工作流。',
+        definitionDetail: '工作流详情',
+        stageDetail: '阶段详情',
+        backToCanvas: '返回画布',
+        openWorkflowDetails: '打开工作流详情',
+        viewValidationErrors: '查看校验错误',
+        anchorEyebrow: '工作流定义',
+        anchorCta: '审阅门禁并信任',
+        anchorTrustedCta: '查看定义详情',
+        nodeAria: '{name}，{status}，会话 {session}',
+        nodeTitle: '拖动调整位置 · 点击查看详情',
+        roleLabel: '角色',
+        gateMix: '自动 {auto} · 人工 {manual}',
+        gateProgress: '门禁 {passed}/{total} 通过',
+        attemptsWithMax: '尝试 {attempts}/{max}',
+        runDockAria: '运行控制',
+        runDockLoading: '运行加载中…',
+        canvasNoWorkspaceTitle: '尚未选择工作区',
+        canvasNoWorkspaceHint: '请先在 DSH 中打开一个工作区，再回到这里绘制工作流画布。',
+        canvasNoDefinitionTitle: '选择一个工作流',
+        canvasNoDefinitionHint: '请在上方选择一个工作流定义，绘制它的阶段画布。',
+        canvasLoadErrorTitle: '画布加载失败',
+        loadingCanvas: '正在加载画布…',
+        invalidDefinition: '工作流定义无效',
+        invalidCardHint: '定义校验通过前不会绘制阶段节点。请查看校验错误，修正 YAML 后刷新。',
+        validationSummary: '{count} 项校验错误',
+        invalidNoDetails: '无法解析该定义，请打开工作流详情查看。',
+        stageParameters: '阶段参数',
+        stageParametersSub: '来自工作流定义的只读快照',
+        noRunYetTitle: '该阶段尚未运行',
+        noRunYetHint: '该阶段尚未创建会话。启动运行后会创建；下方参数来自工作流定义。',
+        runLoadingTitle: '正在加载运行详情',
+        runLoadingHint: '运行状态到达前，当前展示定义快照。',
+        runLoadFailedTitle: '运行详情加载失败',
+        stagePrompt: '提示词模板',
+        agentPreset: 'Agent Preset',
+        modelOverride: '模型覆盖',
+        modelNone: '宿主默认',
+        reuseSession: '复用最近会话',
+        stageIdLabel: '阶段 ID',
+        sessionTitle: '会话标题',
+        workflowInputsTitle: '工作流输入定义',
+        runInputsTitle: '运行输入',
+        noInputsDeclared: '此工作流未声明输入。',
+        noRunInputs: '尚未启动运行，暂无运行输入。',
+        runInputsEmpty: '本次运行没有输入。',
+        inputType: '类型',
+        defaultValue: '默认值',
+        notProvided: '未填写',
+        stageNotFound: '该阶段已不在当前工作流定义中。',
+        notTrustedCalloutTitle: '启动前需要先信任定义',
       },
     };
 
@@ -1686,6 +1915,14 @@ window.__ModuleLoader__.load({
      *   retry     阶段重试的环形箭头；
      *   open      打开会话的外链箭头；
      *   check     信任/批准的勾号；
+     *   zoom-in   放大镜内的加号（画布放大）；
+     *   zoom-out  放大镜内的减号（画布缩小）；
+     *   fit       四角框线（适应画布）；
+     *   layout    两列节点 + 复位箭头（重置节点布局）；
+     *   back      向左箭头（详情页返回画布）；
+     *   session   会话气泡（会话标题/短 id 前缀）；
+     *   doc       文档/详情页图标（工作流详情入口与卡片）；
+     *   paw       猫爪印（空态装饰与品牌辅助图形）；
      *   其它任何未知 name → 默认圆圈占位（不抛错）。
      * 图标颜色走 currentColor，随按钮/文字颜色变化；aria-hidden='true' 表示纯装饰，
      * 按钮的可读名称由同级文案或 aria-label 提供。新增图标需在下方补分支，并同步使用处。
@@ -1716,6 +1953,43 @@ window.__ModuleLoader__.load({
         paths = h('path', { d: 'M13 5h6v6M19 5l-8 8M9 7H5v12h12v-4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' });
       } else if (name === 'check') {
         paths = h('path', { d: 'm5 12.5 4.2 4.2L19 6.8', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' });
+      } else if (name === 'zoom-in' || name === 'zoom-out') {
+        paths = [
+          h('circle', { key: 'lens', cx: 10.5, cy: 10.5, r: 6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8 }),
+          h('path', { key: 'handle', d: 'm15 15 4.6 4.6', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' }),
+          h('path', { key: 'plus', d: 'M7.8 10.5h5.4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' }),
+          name === 'zoom-in'
+            ? h('path', { key: 'v', d: 'M10.5 7.8v5.4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' })
+            : null,
+        ];
+      } else if (name === 'fit') {
+        paths = h('path', { d: 'M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' });
+      } else if (name === 'layout') {
+        paths = [
+          h('rect', { key: 'a', x: 4, y: 6, width: 6, height: 12, rx: 1.6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7 }),
+          h('rect', { key: 'b', x: 14, y: 6, width: 6, height: 8, rx: 1.6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7 }),
+          h('path', { key: 'c', d: 'M17 17.5a3.4 3.4 0 1 1-3-1.8M14 13v2.8h2.8', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        ];
+      } else if (name === 'back') {
+        paths = h('path', { d: 'M14.5 5.8 8 12l6.5 6.2M8.4 12H20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' });
+      } else if (name === 'session') {
+        paths = [
+          h('path', { key: 'a', d: 'M4.5 6.5h15v9.2h-8.2l-4.6 3.3v-3.3H4.5z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }),
+          h('path', { key: 'b', d: 'M8.2 10.2h.01M12 10.2h.01M15.8 10.2h.01', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round' }),
+        ];
+      } else if (name === 'doc') {
+        paths = [
+          h('path', { key: 'a', d: 'M7 3.8h6.4L18 8.4v11.8H7z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }),
+          h('path', { key: 'b', d: 'M13.2 3.8v4.8H18M9.8 12.4h5.4M9.8 15.8h5.4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+        ];
+      } else if (name === 'paw') {
+        paths = [
+          h('ellipse', { key: 'pad', cx: 12, cy: 15.2, rx: 4.6, ry: 3.7, fill: 'currentColor' }),
+          h('circle', { key: 't1', cx: 6.4, cy: 10.4, r: 2, fill: 'currentColor' }),
+          h('circle', { key: 't2', cx: 9.9, cy: 6.9, r: 2.1, fill: 'currentColor' }),
+          h('circle', { key: 't3', cx: 14.1, cy: 6.9, r: 2.1, fill: 'currentColor' }),
+          h('circle', { key: 't4', cx: 17.6, cy: 10.4, r: 2, fill: 'currentColor' }),
+        ];
       } else {
         paths = h('circle', { cx: 12, cy: 12, r: 7, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8 });
       }
@@ -1829,27 +2103,31 @@ window.__ModuleLoader__.load({
     // 约定：
     // - 所有类名以 `dsh-workflow-` 为前缀，避免污染宿主页面；样式不使用外部 CSS 文件、
     //   CSS Modules 或构建步骤，模板字符串即运行时输出，因此不要在字符串内改动/压缩格式。
-    // - 设计 token：颜色/背景/边框全部来自宿主主题变量 `--dsw-alias-*`：
+    // - 设计 token：界面框架/文字/边框/背景来自宿主主题变量 `--dsw-alias-*`：
     //     --dsw-alias-bg-base（页面/输入/卡片底色）、--dsw-alias-bg-layer-1/2（分层底色，
-    //     侧栏/卡片/悬停）、--dsw-alias-bg-overlay（弹窗底色）、
+    //     卡片/悬停底色）、--dsw-alias-bg-overlay（弹窗/浮层底色）、
     //     --dsw-alias-label-primary/secondary（主/次文字）、
     //     --dsw-alias-border-l1/l2（弱/强边框）、--dsw-alias-brand-primary（品牌色/焦点环）、
     //     --dsw-alias-state-success/warn/error/idle-primary（语义状态色）。
     //   局部自定义变量只有根节点上的 `--dsw-workflow-radius: 12px`。
     //   透明/浅色底/悬停色由 `color-mix(in srgb, var(...) N%, ...)` 从 token 派生，
-    //   不写死十六进制颜色，所以浅色/深色主题会随宿主变量自动切换；新增颜色请沿用该做法。
+    //   所以浅色/深色主题会随宿主变量自动切换；新增界面颜色请沿用该做法。
+    //   例外：猫工位插画（CAT_PALETTES）/节点奶白 mini office 卡面/状态徽章使用固定色，
+    //   它们是插画的一部分并已保证与相邻文字的对比度（见文件头第二节）；控件仍走 token。
     // - 布局结构（按下方出现顺序）：
     //   1) `.dsh-workflow-root`：flex 纵向、撑满宿主主区域、overflow hidden、13px 基准字号；
     //      根节点内所有元素 box-sizing: border-box。
-    //   2) `.dsh-workflow-header`：品牌（brandmark/title/subtitle）+ 右侧工具（工作区下拉、
-    //      刷新按钮）；窄屏可换行；底部 border-l1。
+    //   2) `.dsh-workflow-header`：旧顶部栏基础样式；文件末尾的 `.dsh-workflow-topbar` 区块
+    //      把它覆盖为浮动顶部栏（品牌 + 工作区/工作流/运行选择 + 徽章 + 刷新/详情/启动）。
     //   3) 表单控件/按钮基础样式：`.dsh-workflow-select/input/textarea` 统一边框圆角与
     //      focus-visible 品牌色轮廓；`.dsh-workflow-btn`（含 --primary/--danger/--ghost/
     //      --small 修饰符）与 `.dsh-workflow-icon-btn`（28px，关闭 × 等）；禁用态 opacity .48。
-    //   4) `.dsh-workflow-notice`：通知条，[data-kind=error/success] 用状态色混合边框与底色。
-    //   5) `.dsh-workflow-layout`：两栏 grid（274px + minmax(0,1fr)）；`.dsh-workflow-sidebar`
-    //      独立滚动（bg-layer-1、右边框）；`.dsh-workflow-content` 独立滚动（padding 20/24/36）；
-    //      `.dsh-workflow-stack` 作为内容纵向堆叠容器（gap 16、max-width 1120 居中）。
+    //   4) `.dsh-workflow-notice`：通知条基础样式，[data-kind=error/success] 用状态色混合
+    //      边框与底色；文件末尾的 canvas 区块覆盖为 main 内的绝对定位浮层（不占画布高度）。
+    //   5) `.dsh-workflow-layout` / `.dsh-workflow-sidebar` / `.dsh-workflow-content`：旧版两栏
+    //      侧栏布局样式，**当前 JSX 已不再渲染这些容器**（仅保留旧样式以兼容引用，切勿恢复
+    //      旧侧栏列表）；`.dsh-workflow-stack` 仍是定义详情/RunPanel/参数视图的纵向堆叠容器
+    //      （gap 16、max-width 1120 居中）。
     //   6) 卡片与排版：`.dsh-workflow-card`（含 --card-head/--card-sub；--flush/--card-pad/
     //      --card-section 当前 JSX 未使用，属预留修饰类）、标题、muted、meta-grid
     //      （auto-fit minmax(190px,1fr)）、code/mono/code-block、badge 色调。
@@ -1866,18 +2144,43 @@ window.__ModuleLoader__.load({
     //   10) 预留/辅助样式：`.dsh-workflow-split`（双栏布局，窄屏改单列）与 `.dsh-workflow-side-card`
     //       当前 JSX 未使用（预留扩展）；role/command 行、pre、行内警告、sr-only（视觉隐藏但
     //       保留给读屏的标签，如反馈框）由组件实际使用。
+    //   11) 文件末尾追加的 canvas 画布工作台区块（覆盖旧 header/notice 并实现新外层）：
+    //       - `.dsh-workflow-topbar*`：浮动顶部栏（品牌、三个字段、徽章与操作按钮）；
+    //       - `.dsh-workflow-main`：撑满剩余高度的相对定位主区域；Notice、CanvasStage、
+    //         详情页（z-index 20）、RunDock、runError、状态卡都绝对定位在它内部；
+    //       - `.dsh-workflow-canvas-backdrop`：主题渐变 + 点阵（::before）+ 暗角（::after）
+    //         + 柔光光斑/环线；空态/错误/加载时也渲染；
+    //       - `.dsh-workflow-canvas` / `.dsh-workflow-viewport` / `.dsh-workflow-world`：
+    //         世界层由内联 transform translate+scale 驱动；`.dsh-workflow-canvas[data-hidden]`
+    //         用 visibility 隐藏（不用 display:none，保证打开详情时仍可测量尺寸并保留状态）；
+    //       - `.dsh-workflow-edges` / `.dsh-workflow-edge*`：SVG 曲线 + 箭头（data-tone 着色）；
+    //       - `.dsh-workflow-anchor*`：工作流锚点（主题 token 玻璃卡）；
+    //       - `.dsh-workflow-pod*` / `.dsh-workflow-plate*`：猫工位节点卡（奶白 mini office +
+    //         口字铭牌：索引/阶段名/状态/会话标题/角色/门禁/尝试/会话短 id）；
+    //       - `.dsh-workflow-canvas-tools` / `.dsh-workflow-tool-btn` / `.dsh-workflow-zoom-label`
+    //         / `.dsh-workflow-canvas-hint`：缩放工具条与底部提示；
+    //       - `.dsh-workflow-rundock*` / `.dsh-workflow-runerror`：左下运行控制条与运行错误小卡；
+    //       - `.dsh-workflow-canvas-overlay` / `.dsh-workflow-statecard*`：加载/空态/错误/无效
+    //         定义居中卡片；
+    //       - `.dsh-workflow-detail*` / `.dsh-workflow-stagesummary*` / `.dsh-workflow-params*`
+    //         / `.dsh-workflow-input-*`：覆盖式详情页、阶段摘要卡、只读参数视图与输入列表；
+    //       - `.dsh-workflow-cat-*` 与 @keyframes：猫工位轻量 CSS 动效；
+    //       - 响应式与 `prefers-reduced-motion: reduce` 媒体查询（见 CSS 末尾）。
     // - 状态色约定：Badge 的 `data-tone=success/brand/warn/danger/idle`、Banner 的
     //   `data-tone=warn/danger/brand`、Notice 的 `data-kind=error/success`、TrustBox 的
-    //   `data-trusted=true`，都基于语义 token 作 7%–11% 底色 + 24%–42% 边框混合，
-    //   文字使用对应状态主色；`[aria-current=true]` 的列表项用品牌色弱边框标识当前项。
-    // - 交互可达性：按钮、输入框、下拉框、列表项、阶段卡与 details summary 定义了
-    //   `:focus-visible` 品牌色 outline（复选框未单独定义，使用宿主/浏览器默认焦点样式）；
-    //   禁用态降透明度并设 cursor: not-allowed；hover 效果带 `:not(:disabled)` 防禁用态误反馈。
-    //   未实现 `prefers-reduced-motion` 降级（仅按钮有 0.14s 背景/边框/透明度过渡），如宿主
-    //   有强需求需补充媒体查询；深色主题无需额外规则，随宿主 token 自动适配。
-    // - 响应式：唯一断点 `@media (max-width: 860px)`：根节点恢复自然高度并整体滚动；
-    //   两栏布局改为单列（block），侧栏改为上下排列、限高 310px；内容区取消内部滚动；
-    //   通知边距收窄；`.dsh-workflow-split` 单列。
+    //   `data-trusted=true`，都基于语义 token 作 7%–11% 底色 + 24%–42% 边框混合；
+    //   画布节点用 `data-tone`（描边/徽章）、`data-pose`（等待审批光晕）、SVG 连线用
+    //   `data-tone`、状态卡用 `data-kind`；固定插画状态色与奶白卡面对比度见组件注释。
+    // - 交互可达性：按钮、输入框、下拉框、阶段卡、锚点、节点卡片、工具按钮与 details summary
+    //   定义了 `:focus-visible` 品牌色 outline（复选框使用宿主/浏览器默认焦点样式）；禁用态
+    //   降透明度并设 cursor: not-allowed；hover 效果带 `:not(:disabled)` 防误反馈。画布区域
+    //   用 user-select:none + touch-action:none 支持拖拽；节点在拖拽超过阈值后才加高亮
+    //   `[data-dragging=true]`；focus-visible 节点有 3px 外轮廓。
+    // - 动效降级：`prefers-reduced-motion: reduce` 下关闭 canvas/detail/statecard 内所有动画与
+    //   过渡，并隐藏扫描线（`.dsh-workflow-cat-scan`）；拖拽/缩放本身无动画。
+    // - 响应式：`@media (max-width: 980px)` 与 `(max-width: 560px)`：顶部栏换行、提示隐藏、
+    //   RunDock 可换行、详情头/滚动内边距收窄、输入行单列；根节点始终保持宿主主区域高度且
+    //   overflow hidden（不产生整页滚动条），小屏通过画布平移/缩放浏览节点。
     // - 修改提醒：本字符串不包含注释（保持运行时输出稳定）；调样式时请保持既有类名和
     //   data-* 钩子与 TSX 结构一致，避免只改 CSS 不改组件或反之。
     const CSS = `
@@ -2135,14 +2438,474 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
 .dsh-workflow-pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsh-workflow-inline-warning { margin-top: 7px; padding: 7px 8px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, var(--dsw-alias-bg-base)); font-size: 11.5px; }
 .dsh-workflow-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-@media (max-width: 860px) {
-  .dsh-workflow-root { overflow: auto; height: auto; min-height: 100%; }
-  .dsh-workflow-header { padding: 14px 16px 12px; }
-  .dsh-workflow-layout { display: block; min-height: 0; }
-  .dsh-workflow-sidebar { border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); max-height: 310px; padding: 12px; }
-  .dsh-workflow-content { overflow: visible; padding: 14px 16px 28px; }
-  .dsh-workflow-notice { margin: 10px 16px 0; }
+/* —— canvas 画布工作台：顶部栏 / 主区域 / 浮层通知 —— */
+.dsh-workflow-root { position: relative; }
+.dsh-workflow-topbar {
+  flex: 0 0 auto;
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 9px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-bg-base) 94%, var(--dsw-alias-brand-primary) 6%), var(--dsw-alias-bg-base));
+}
+.dsh-workflow-topbar .dsh-workflow-brand { flex: 0 1 auto; min-width: 0; max-width: 280px; gap: 10px; }
+.dsh-workflow-topbar .dsh-workflow-brandmark {
+  width: 34px; height: 34px; padding: 7px; border-radius: 11px;
+  color: var(--dsw-alias-bg-base);
+  background: linear-gradient(140deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 82%, var(--dsw-alias-state-success-primary)), var(--dsw-alias-brand-primary));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 60%, transparent);
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--dsw-alias-brand-primary) 65%, transparent);
+}
+.dsh-workflow-topbar .dsh-workflow-title { font-size: 16px; line-height: 1.25; letter-spacing: -.01em; }
+.dsh-workflow-topbar .dsh-workflow-subtitle {
+  margin-top: 2px; font-size: 11px; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px;
+}
+.dsh-workflow-topbar-fields { display: flex; flex: 1 1 400px; min-width: 0; align-items: flex-end; gap: 7px; flex-wrap: wrap; }
+.dsh-workflow-topfield { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 120px; }
+.dsh-workflow-topfield--workspace { flex: 0.9 1 124px; }
+.dsh-workflow-topfield--workflow { flex: 1.25 1 160px; }
+.dsh-workflow-topfield--run { flex: 1.05 1 140px; }
+.dsh-workflow-topfield-label {
+  padding-left: 2px; color: var(--dsw-alias-label-secondary);
+  font-size: 10px; font-weight: 600; letter-spacing: .055em; line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dsh-workflow-topbar .dsh-workflow-select {
+  width: 100%; max-width: none; height: 30px; padding: 0 24px 0 9px;
+  border-radius: 9px; font-size: 12px;
+  background-color: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 78%, var(--dsw-alias-bg-base));
+}
+.dsh-workflow-topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; margin-left: auto; }
+.dsh-workflow-topbadges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.dsh-workflow-topbar .dsh-workflow-btn { height: 30px; padding: 0 10px; font-size: 12px; }
+.dsh-workflow-topbar .dsh-workflow-icon-btn { width: 30px; height: 30px; border-radius: 9px; }
+.dsh-workflow-topbar .dsh-workflow-btn--primary { box-shadow: 0 8px 18px -12px color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, transparent); }
+.dsh-workflow-main { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; overflow: hidden; background: var(--dsw-alias-bg-base); }
+.dsh-workflow-notice {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  z-index: 60; width: min(640px, calc(100% - 32px)); margin: 0;
+  padding: 9px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 92%, transparent);
+  box-shadow: 0 14px 36px -20px color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent), 0 2px 8px -4px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+  backdrop-filter: blur(14px) saturate(1.1);
+}
+/* —— 画布背景与舞台 —— */
+.dsh-workflow-canvas-backdrop {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  background:
+    radial-gradient(1100px 600px at 12% -10%, color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent), transparent 62%),
+    radial-gradient(900px 540px at 102% 4%, color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, transparent), transparent 64%),
+    radial-gradient(820px 520px at 52% 112%, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent), transparent 62%),
+    linear-gradient(180deg, var(--dsw-alias-bg-base), color-mix(in srgb, var(--dsw-alias-bg-layer-1) 82%, var(--dsw-alias-bg-base)));
+}
+.dsh-workflow-canvas-backdrop::before {
+  content: ''; position: absolute; inset: 0;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent) 1px, transparent 1.2px);
+  background-size: 26px 26px; background-position: -8px -8px;
+  opacity: .42;
+  -webkit-mask-image: radial-gradient(ellipse 88% 84% at 50% 44%, #000 28%, transparent 100%);
+  mask-image: radial-gradient(ellipse 88% 84% at 50% 44%, #000 28%, transparent 100%);
+}
+.dsh-workflow-canvas-backdrop::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-bg-base) 18%, transparent), transparent 22%, transparent 76%, color-mix(in srgb, var(--dsw-alias-bg-base) 46%, transparent));
+}
+.dsh-workflow-backdrop-blob { position: absolute; border-radius: 999px; filter: blur(64px); opacity: .5; }
+.dsh-workflow-backdrop-blob[data-glow="brand"] {
+  width: 320px; height: 320px; left: -90px; top: 8%;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent);
+}
+.dsh-workflow-backdrop-blob[data-glow="mint"] {
+  width: 260px; height: 260px; right: -70px; bottom: 6%;
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 24%, transparent);
+}
+.dsh-workflow-backdrop-blob[data-glow="amber"] {
+  width: 210px; height: 210px; left: 44%; top: -80px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent);
+}
+.dsh-workflow-backdrop-ring {
+  position: absolute; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent);
+}
+.dsh-workflow-backdrop-ring[data-ring="a"] { width: 420px; height: 420px; right: -140px; top: -190px; }
+.dsh-workflow-backdrop-ring[data-ring="b"] { width: 280px; height: 280px; right: -80px; top: -120px; border-style: dashed; opacity: .7; }
+.dsh-workflow-canvas { position: absolute; inset: 0; overflow: hidden; z-index: 1; outline: none; }
+.dsh-workflow-canvas[data-hidden="true"] { visibility: hidden; pointer-events: none; }
+.dsh-workflow-canvas[data-hidden="true"] * { animation-play-state: paused !important; }
+.dsh-workflow-viewport {
+  position: absolute; inset: 0; overflow: hidden; cursor: grab;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.dsh-workflow-viewport[data-panning="true"] { cursor: grabbing; }
+.dsh-workflow-canvas[data-dragging="node"] .dsh-workflow-viewport { cursor: grabbing; }
+.dsh-workflow-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
+.dsh-workflow-edges { position: absolute; overflow: visible; pointer-events: none; }
+.dsh-workflow-edge { fill: none; stroke-width: 2.4; stroke-linecap: round; opacity: .88; }
+.dsh-workflow-edge[data-tone="idle"] { stroke: color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); stroke-dasharray: 7 8; opacity: .7; }
+.dsh-workflow-edge[data-tone="brand"] { stroke: var(--dsw-alias-brand-primary); }
+.dsh-workflow-edge[data-tone="warn"] { stroke: var(--dsw-alias-state-warn-primary); stroke-dasharray: 9 6; }
+.dsh-workflow-edge[data-tone="success"] { stroke: var(--dsw-alias-state-success-primary); }
+.dsh-workflow-edge[data-tone="danger"] { stroke: var(--dsw-alias-state-error-primary); }
+.dsh-workflow-edge-arrow[data-tone="idle"] { fill: color-mix(in srgb, var(--dsw-alias-label-primary) 38%, transparent); opacity: .72; }
+.dsh-workflow-edge-arrow[data-tone="brand"] { fill: var(--dsw-alias-brand-primary); }
+.dsh-workflow-edge-arrow[data-tone="warn"] { fill: var(--dsw-alias-state-warn-primary); }
+.dsh-workflow-edge-arrow[data-tone="success"] { fill: var(--dsw-alias-state-success-primary); }
+.dsh-workflow-edge-arrow[data-tone="danger"] { fill: var(--dsw-alias-state-error-primary); }
+.dsh-workflow-canvas-node { position: absolute; left: 0; top: 0; will-change: transform; }
+.dsh-workflow-node-anchor { position: absolute; left: 0; top: 0; z-index: 2; }
+.dsh-workflow-canvas-node { z-index: 3; }
+.dsh-workflow-canvas-node[data-dragging="true"] { z-index: 6; }
+/* —— 工作流锚点节点（主题 token 玻璃卡） —— */
+.dsh-workflow-anchor {
+  position: relative; width: 276px; min-height: 268px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 17px 18px 15px; border-radius: 22px;
+  color: var(--dsw-alias-label-primary);
+  background:
+    radial-gradient(240px 150px at 100% 0%, color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent), transparent 72%),
+    linear-gradient(155deg, color-mix(in srgb, var(--dsw-alias-bg-layer-2) 92%, var(--dsw-alias-brand-primary) 8%), var(--dsw-alias-bg-layer-1));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, var(--dsw-alias-border-l1));
+  box-shadow: 0 22px 44px -24px color-mix(in srgb, var(--dsw-alias-label-primary) 65%, transparent), 0 2px 0 color-mix(in srgb, var(--dsw-alias-bg-base) 40%, transparent) inset;
+  cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
+  transition: transform .16s ease, box-shadow .2s ease, border-color .2s ease;
+  appearance: none; font: inherit; text-align: left;
+}
+.dsh-workflow-anchor:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, var(--dsw-alias-border-l1)); box-shadow: 0 28px 52px -26px color-mix(in srgb, var(--dsw-alias-label-primary) 70%, transparent); }
+.dsh-workflow-anchor:active { transform: translateY(0); }
+.dsh-workflow-anchor:focus-visible { outline: 3px solid var(--dsw-alias-brand-primary); outline-offset: 3px; }
+.dsh-workflow-anchor-motif { position: absolute; right: -6px; top: -8px; width: 132px; height: 112px; color: var(--dsw-alias-brand-primary); opacity: .28; pointer-events: none; }
+.dsh-workflow-anchor-eyebrow { display: flex; align-items: center; gap: 7px; color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+.dsh-workflow-anchor-eyebrow-icon { display: inline-flex; width: 23px; height: 23px; align-items: center; justify-content: center; border-radius: 8px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent); }
+.dsh-workflow-anchor-title { position: relative; margin: 0; font-size: 20px; line-height: 1.28; font-weight: 700; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.dsh-workflow-anchor-sub { position: relative; color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.dsh-workflow-anchor-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.dsh-workflow-anchor-desc { position: relative; margin: 1px 0 0; color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dsh-workflow-anchor-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 2px; }
+.dsh-workflow-anchor-stat { display: flex; flex-direction: column; gap: 1px; padding: 7px 9px; border-radius: 11px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 42%, transparent); border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 75%, transparent); }
+.dsh-workflow-anchor-stat strong { font-size: 13px; font-weight: 650; line-height: 1.25; }
+.dsh-workflow-anchor-stat span { color: var(--dsw-alias-label-secondary); font-size: 10.5px; line-height: 1.3; }
+.dsh-workflow-anchor-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 1px; padding-top: 9px; border-top: 1px dashed color-mix(in srgb, var(--dsw-alias-border-l2) 70%, transparent); color: var(--dsw-alias-brand-primary); font-size: 11.5px; font-weight: 600; }
+.dsh-workflow-anchor-foot span:last-child { transition: transform .16s ease; }
+.dsh-workflow-anchor:hover .dsh-workflow-anchor-foot span:last-child { transform: translateX(3px); }
+/* —— SessionPod：猫工位节点卡（固定奶白 mini office，保证深色画布上的对比） —— */
+.dsh-workflow-pod {
+  position: relative; width: 286px; overflow: hidden;
+  display: flex; flex-direction: column;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #fffdf8 0%, #fbf4e8 100%);
+  border: 2px solid #efe2cf;
+  box-shadow: 0 22px 46px -24px rgba(13, 19, 34, .62), 0 6px 16px -12px rgba(13, 19, 34, .35), 0 1px 0 rgba(255, 255, 255, .9) inset;
+  color: #2b2733;
+  cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
+  transition: transform .16s ease, box-shadow .2s ease, border-color .2s ease;
+  appearance: none; font: inherit; text-align: left;
+}
+.dsh-workflow-pod:hover { transform: translateY(-2px); box-shadow: 0 30px 54px -26px rgba(13, 19, 34, .68), 0 8px 18px -12px rgba(13, 19, 34, .38); }
+.dsh-workflow-pod:focus-visible { outline: 3px solid var(--dsw-alias-brand-primary); outline-offset: 4px; }
+.dsh-workflow-pod[data-tone="brand"] { border-color: #c9d8f5; }
+.dsh-workflow-pod[data-tone="success"] { border-color: #b7e4ce; }
+.dsh-workflow-pod[data-tone="warn"] { border-color: #f2d29e; }
+.dsh-workflow-pod[data-tone="danger"] { border-color: #f1b5b0; box-shadow: 0 22px 46px -24px rgba(13, 19, 34, .62), 0 0 0 4px rgba(239, 68, 68, .16), 0 6px 16px -12px rgba(13, 19, 34, .35); }
+.dsh-workflow-pod[data-pose="approval"] { box-shadow: 0 22px 46px -24px rgba(13, 19, 34, .62), 0 0 0 4px rgba(245, 158, 11, .18), 0 6px 16px -12px rgba(13, 19, 34, .35); }
+.dsh-workflow-pod[data-dragging="true"] { cursor: grabbing; transition: none; transform: translateY(-3px) rotate(-.5deg) scale(1.012); box-shadow: 0 34px 60px -24px rgba(9, 14, 28, .72), 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); }
+.dsh-workflow-pod-scene { position: relative; height: 212px; flex: 0 0 auto; overflow: hidden; background: linear-gradient(180deg, #fff7ea 0%, #f3e4ce 100%); }
+.dsh-workflow-pod-scene::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 -18px 22px -20px rgba(120, 90, 52, .25), inset 0 1px 0 rgba(255, 255, 255, .75); }
+.dsh-workflow-pod-scene svg { display: block; width: 100%; height: 100%; }
+.dsh-workflow-pod-flag {
+  position: absolute; top: 10px; left: 10px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 5px;
+  max-width: calc(100% - 86px);
+  padding: 3px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; line-height: 1.45; letter-spacing: .01em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid; backdrop-filter: blur(6px);
+}
+.dsh-workflow-pod-flag[data-tone="warn"] { color: #9a4a05; background: rgba(255, 246, 230, .94); border-color: #f3c88e; }
+.dsh-workflow-pod-flag[data-tone="danger"] { color: #a51d1d; background: rgba(255, 241, 240, .95); border-color: #f0aaa5; }
+.dsh-workflow-pod-flag-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+.dsh-workflow-pod-current {
+  position: absolute; top: 10px; right: 10px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; line-height: 1.45;
+  color: #334155; background: rgba(255, 253, 248, .9); border: 1px solid #e5d9c5;
+  backdrop-filter: blur(6px);
+}
+.dsh-workflow-pod-current::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, .16); }
+.dsh-workflow-pod-plate { display: flex; flex-direction: column; gap: 5px; padding: 10px 14px 12px; border-top: 1px solid #efe3d1; background: linear-gradient(180deg, rgba(255, 255, 255, .6), rgba(255, 250, 242, .92)); }
+.dsh-workflow-plate-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dsh-workflow-plate-index { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 27px; height: 22px; padding: 0 5px; border-radius: 7px; font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 10.5px; font-weight: 700; color: #6b6252; background: #f3eadb; border: 1px solid #e8dcc8; }
+.dsh-workflow-plate-name { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: #2b2733; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-workflow-pod-badge {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 1.5;
+  white-space: nowrap; border: 1px solid transparent;
+}
+.dsh-workflow-pod-badge[data-tone="success"] { color: #087a57; background: #e2f7ee; border-color: #b5e7d2; }
+.dsh-workflow-pod-badge[data-tone="brand"] { color: #1d4ed8; background: #e8efff; border-color: #c4d6fb; }
+.dsh-workflow-pod-badge[data-tone="warn"] { color: #9a4a05; background: #fff1db; border-color: #f3ce9c; }
+.dsh-workflow-pod-badge[data-tone="danger"] { color: #b3261e; background: #ffe7e5; border-color: #f2b6b1; }
+.dsh-workflow-pod-badge[data-tone="idle"] { color: #5f6375; background: #eef0f4; border-color: #dde1e8; }
+.dsh-workflow-plate-session { display: flex; align-items: center; gap: 5px; min-width: 0; height: 18px; color: #4c4659; font-size: 11.5px; }
+.dsh-workflow-plate-session-icon { display: inline-flex; color: #8a7f6f; flex: 0 0 auto; }
+.dsh-workflow-plate-session-label { flex: 0 0 auto; color: #8b8172; font-size: 10px; }
+.dsh-workflow-plate-session-title { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 10.5px; font-weight: 600; color: #474157; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-workflow-plate-tags { display: flex; align-items: center; gap: 5px; height: 21px; min-width: 0; overflow: hidden; }
+.dsh-workflow-plate-tag {
+  flex: 0 1 auto; display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+  padding: 2px 6px; border-radius: 6px;
+  font-size: 10px; font-weight: 600; line-height: 1.55; color: #655b4d;
+  background: #f4ecdf; border: 1px solid #eadfcd;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dsh-workflow-plate-tag[data-kind="gate"] { color: #2f5b8f; background: #eaf2fc; border-color: #d4e3f5; }
+.dsh-workflow-plate-tag[data-kind="gate-passed"] { color: #087a57; background: #e4f7ef; border-color: #c1e8d6; }
+.dsh-workflow-plate-tag[data-kind="gate-failed"] { color: #b3261e; background: #ffe9e7; border-color: #f2c0bc; }
+.dsh-workflow-plate-tag[data-kind="role"] { color: #6f4ca8; background: #f1eafb; border-color: #e2d5f5; }
+.dsh-workflow-plate-foot { display: flex; align-items: center; gap: 5px; min-width: 0; height: 16px; color: #8b8172; font-size: 10px; }
+.dsh-workflow-plate-foot-icon { display: inline-flex; color: #a29581; flex: 0 0 auto; }
+.dsh-workflow-plate-foot-mono { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; color: #655c70; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-workflow-plate-foot span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* —— 缩放工具条 / 操作提示 / 运行控制条 —— */
+.dsh-workflow-canvas-tools {
+  position: absolute; top: 14px; right: 16px; z-index: 12;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 7px; border-radius: 16px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 86%, transparent);
+  border: 1px solid var(--dsw-alias-border-l1);
+  box-shadow: 0 16px 36px -22px color-mix(in srgb, var(--dsw-alias-label-primary) 58%, transparent);
+  backdrop-filter: blur(16px) saturate(1.1);
+}
+.dsh-workflow-tool-btn {
+  appearance: none; width: 34px; height: 34px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 10px;
+  background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+}
+.dsh-workflow-tool-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
+.dsh-workflow-tool-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dsh-workflow-tool-btn:disabled { opacity: .42; cursor: not-allowed; }
+.dsh-workflow-zoom-label { min-width: 40px; padding: 2px 0; text-align: center; color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 10.5px; font-weight: 650; line-height: 1.4; user-select: none; }
+.dsh-workflow-tool-divider { width: 20px; height: 1px; background: var(--dsw-alias-border-l1); margin: 1px 0; }
+.dsh-workflow-canvas-hint {
+  position: absolute; left: 50%; bottom: 15px; transform: translateX(-50%); z-index: 10;
+  display: inline-flex; align-items: center; gap: 7px;
+  max-width: calc(100% - 32px); padding: 6px 12px; border-radius: 999px;
+  color: var(--dsw-alias-label-secondary); font-size: 10.5px; line-height: 1.5;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 68%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 78%, transparent);
+  backdrop-filter: blur(10px); pointer-events: none; white-space: nowrap;
+}
+.dsh-workflow-canvas-hint-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--dsw-alias-label-secondary); opacity: .55; flex: 0 0 auto; }
+.dsh-workflow-rundock {
+  position: absolute; left: 16px; bottom: 15px; z-index: 14;
+  display: inline-flex; align-items: center; gap: 9px;
+  max-width: calc(100% - 32px);
+  padding: 8px 10px 8px 12px; border-radius: 16px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 88%, transparent);
+  border: 1px solid var(--dsw-alias-border-l1);
+  box-shadow: 0 18px 40px -22px color-mix(in srgb, var(--dsw-alias-label-primary) 60%, transparent);
+  backdrop-filter: blur(16px) saturate(1.1);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-workflow-rundock-tone {
+  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--dsw-alias-state-idle-primary);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-idle-primary) 16%, transparent);
+}
+.dsh-workflow-rundock-tone[data-tone="brand"] { background: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
+.dsh-workflow-rundock-tone[data-tone="success"] { background: var(--dsw-alias-state-success-primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-success-primary) 18%, transparent); }
+.dsh-workflow-rundock-tone[data-tone="warn"] { background: var(--dsw-alias-state-warn-primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent); }
+.dsh-workflow-rundock-tone[data-tone="danger"] { background: var(--dsw-alias-state-error-primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent); }
+.dsh-workflow-rundock-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dsh-workflow-rundock-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dsh-workflow-rundock-id { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 11px; font-weight: 650; color: var(--dsw-alias-label-primary); white-space: nowrap; }
+.dsh-workflow-rundock-rev { color: var(--dsw-alias-label-secondary); font-size: 10.5px; white-space: nowrap; }
+.dsh-workflow-rundock-loading { color: var(--dsw-alias-label-secondary); font-size: 10px; white-space: nowrap; }
+.dsh-workflow-rundock-actions { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; }
+.dsh-workflow-rundock-actions .dsh-workflow-btn { height: 28px; padding: 0 8px; font-size: 11px; border-radius: 9px; }
+.dsh-workflow-runerror {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  width: min(620px, calc(100% - 32px)); padding: 10px 12px; border-radius: 13px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 42%, var(--dsw-alias-border-l1));
+  box-shadow: 0 18px 42px -24px color-mix(in srgb, var(--dsw-alias-label-primary) 62%, transparent);
+  backdrop-filter: blur(14px); color: var(--dsw-alias-label-primary);
+}
+.dsh-workflow-runerror-text { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); }
+.dsh-workflow-runerror .dsh-workflow-btn { height: 28px; padding: 0 9px; font-size: 11.5px; }
+/* —— 加载 / 空态 / 错误 / 无效定义 浮层卡片 —— */
+.dsh-workflow-canvas-overlay { position: absolute; inset: 0; z-index: 18; display: flex; align-items: center; justify-content: center; padding: 26px; pointer-events: none; }
+.dsh-workflow-statecard {
+  pointer-events: auto; width: min(520px, 100%); max-height: 100%; overflow: auto;
+  padding: 26px 26px 22px; border-radius: 24px; text-align: center;
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 92%, transparent);
+  border: 1px solid var(--dsw-alias-border-l1);
+  box-shadow: 0 28px 70px -34px color-mix(in srgb, var(--dsw-alias-label-primary) 65%, transparent), 0 1px 0 color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent) inset;
+  backdrop-filter: blur(18px) saturate(1.08);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-workflow-statecard[data-kind="invalid"] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 38%, var(--dsw-alias-border-l1)); text-align: left; }
+.dsh-workflow-statecard-art { width: 178px; margin: 0 auto 8px; border-radius: 18px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1); background: #fff7ea; box-shadow: 0 16px 30px -20px rgba(13, 19, 34, .55); }
+.dsh-workflow-statecard-art .dsh-workflow-cat-scene-svg { display: block; width: 100%; height: auto; }
+.dsh-workflow-statecard-icon { width: 46px; height: 46px; margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; border-radius: 15px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, transparent); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, var(--dsw-alias-border-l1)); }
+.dsh-workflow-statecard[data-kind="invalid"] .dsh-workflow-statecard-icon,
+.dsh-workflow-statecard[data-kind="error"] .dsh-workflow-statecard-icon { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, var(--dsw-alias-border-l1)); }
+.dsh-workflow-statecard-title { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.dsh-workflow-statecard-text { margin: 8px auto 0; max-width: 420px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.dsh-workflow-statecard[data-kind="invalid"] .dsh-workflow-statecard-title { text-align: left; }
+.dsh-workflow-statecard[data-kind="invalid"] .dsh-workflow-statecard-text { margin-left: 0; text-align: left; }
+.dsh-workflow-statecard-errors { margin: 13px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.dsh-workflow-statecard-errors li { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, var(--dsw-alias-bg-base)); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 24%, var(--dsw-alias-border-l1)); font-size: 11.5px; overflow-wrap: anywhere; }
+.dsh-workflow-statecard-errors .dsh-workflow-mono { color: var(--dsw-alias-state-error-primary); font-size: 10.5px; }
+.dsh-workflow-statecard-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.dsh-workflow-statecard-actions .dsh-workflow-btn { height: 34px; padding: 0 13px; }
+.dsh-workflow-statecard-spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent); border-top-color: var(--dsw-alias-brand-primary); animation: dsh-workflow-spin .9s linear infinite; }
+@keyframes dsh-workflow-spin { to { transform: rotate(360deg); } }
+/* —— 详情页（覆盖画布，保留面包屑/返回与滚动） —— */
+.dsh-workflow-detail {
+  position: absolute; inset: 0; z-index: 20; overflow: hidden;
+  display: flex; flex-direction: column;
+  background:
+    radial-gradient(900px 420px at 8% -10%, color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, transparent), transparent 62%),
+    var(--dsw-alias-bg-base);
+}
+.dsh-workflow-detail-head {
+  flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+  gap: 10px 18px; padding: 13px 22px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 88%, transparent);
+  backdrop-filter: blur(12px);
+}
+.dsh-workflow-detail-headmain { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1 1 420px; }
+.dsh-workflow-detail-back { flex: 0 0 auto; height: 32px; padding: 0 10px; margin-top: 1px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 80%, transparent); }
+.dsh-workflow-detail-titles { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dsh-workflow-detail-eyebrow { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
+.dsh-workflow-detail-titleline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
+.dsh-workflow-detail-title { margin: 0; font-size: 21px; line-height: 1.25; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.dsh-workflow-detail-session { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; min-width: 0; }
+.dsh-workflow-detail-session-title { color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.dsh-workflow-detail-role { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent); color: var(--dsw-alias-brand-primary); font-size: 10.5px; font-weight: 600; }
+.dsh-workflow-detail-right { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-left: auto; padding-top: 2px; }
+.dsh-workflow-detail-runchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px 4px 9px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 80%, transparent); border: 1px solid var(--dsw-alias-border-l1); }
+.dsh-workflow-detail-runchip-id { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 10.5px; font-weight: 650; color: var(--dsw-alias-label-primary); }
+.dsh-workflow-detail-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 18px 22px 42px; }
+.dsh-workflow-detail-body { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 1120px; margin: 0 auto; }
+.dsh-workflow-detail-body > .dsh-workflow-stack { width: 100%; }
+.dsh-workflow-detail-back .dsh-workflow-btn { height: 32px; }
+/* —— 阶段详情摘要卡与只读参数视图 —— */
+.dsh-workflow-stagesummary { overflow: hidden; }
+.dsh-workflow-stagesummary-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.dsh-workflow-stagesummary-art { flex: 0 0 auto; width: 170px; border-radius: 15px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1); background: #fff7ea; box-shadow: 0 14px 28px -20px rgba(13, 19, 34, .55); }
+.dsh-workflow-stagesummary-art svg { display: block; width: 100%; height: auto; }
+.dsh-workflow-stagesummary-info { flex: 1 1 320px; min-width: 0; }
+.dsh-workflow-stagesummary-kicker { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 4px; color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.dsh-workflow-stagesummary-title { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.dsh-workflow-stagesummary-session { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; margin-top: 5px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
+.dsh-workflow-stagesummary-session strong { color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.dsh-workflow-stagesummary-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.dsh-workflow-stagesummary-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 9px 16px; margin-top: 14px; padding-top: 13px; border-top: 1px dashed var(--dsw-alias-border-l1); }
+.dsh-workflow-params-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 18px; }
+.dsh-workflow-params-item { min-width: 0; }
+.dsh-workflow-params-value { overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.55; }
+.dsh-workflow-params-prompt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsh-workflow-params-callout { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, var(--dsw-alias-bg-layer-1)); }
+.dsh-workflow-params-callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 34%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 6%, var(--dsw-alias-bg-layer-1)); }
+.dsh-workflow-params-callout[data-tone="danger"] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, var(--dsw-alias-bg-layer-1)); }
+.dsh-workflow-params-callout-icon { flex: 0 0 auto; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 12px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, transparent); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-border-l1)); }
+.dsh-workflow-params-callout[data-tone="warn"] .dsh-workflow-params-callout-icon { color: var(--dsw-alias-state-warn-primary); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 11%, transparent); border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 28%, var(--dsw-alias-border-l1)); }
+.dsh-workflow-params-callout[data-tone="danger"] .dsh-workflow-params-callout-icon { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 11%, transparent); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, var(--dsw-alias-border-l1)); }
+.dsh-workflow-params-callout-body { flex: 1 1 280px; min-width: 0; }
+.dsh-workflow-params-callout-title { font-size: 14px; font-weight: 650; line-height: 1.4; }
+.dsh-workflow-params-callout-text { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.dsh-workflow-params-callout-actions { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; align-self: center; }
+.dsh-workflow-params-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.dsh-workflow-params-section-sub { margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.5; }
+.dsh-workflow-input-list { display: flex; flex-direction: column; gap: 8px; }
+.dsh-workflow-input-row { display: grid; grid-template-columns: minmax(140px, 1.1fr) minmax(0, 1fr); gap: 6px 16px; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base); min-width: 0; }
+.dsh-workflow-input-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; min-width: 0; }
+.dsh-workflow-input-row-label { font-weight: 650; font-size: 12.5px; overflow-wrap: anywhere; }
+.dsh-workflow-input-row-key { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 10.5px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-workflow-input-row-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11.5px; }
+.dsh-workflow-input-row-line { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: baseline; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-workflow-input-row-line strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.dsh-workflow-input-value { margin: 0; padding: 6px 8px; border-radius: 7px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 11px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; }
+/* —— 猫工位 SVG 动效（prefers-reduced-motion 下统一关闭） —— */
+.dsh-workflow-cat-tail { transform-box: view-box; transform-origin: 146px 198px; animation: dsh-workflow-cat-tail 3.8s ease-in-out infinite; }
+@keyframes dsh-workflow-cat-tail { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-7deg); } }
+.dsh-workflow-cat-tail--happy { animation-duration: 1.8s; }
+.dsh-workflow-cat-paw-a { animation: dsh-workflow-cat-type-a .62s ease-in-out infinite; }
+.dsh-workflow-cat-paw-b { animation: dsh-workflow-cat-type-b .62s ease-in-out infinite; }
+@keyframes dsh-workflow-cat-type-a { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.6px); } }
+@keyframes dsh-workflow-cat-type-b { 0%, 100% { transform: translateY(-2.4px); } 50% { transform: translateY(0); } }
+.dsh-workflow-cat-zzz { animation: dsh-workflow-cat-zzz 2.8s ease-in-out infinite; }
+.dsh-workflow-cat-zzz--2 { animation-delay: .45s; }
+.dsh-workflow-cat-zzz--3 { animation-delay: .9s; }
+@keyframes dsh-workflow-cat-zzz { 0%, 100% { transform: translateY(0); opacity: .25; } 45% { opacity: .95; } 70% { transform: translateY(-5px); opacity: 0; } }
+.dsh-workflow-cat-pulse-ring { transform-box: fill-box; transform-origin: center; animation: dsh-workflow-cat-pulse-ring 2.1s ease-out infinite; }
+@keyframes dsh-workflow-cat-pulse-ring { 0% { transform: scale(.72); opacity: .7; } 100% { transform: scale(1.3); opacity: 0; } }
+.dsh-workflow-cat-pulse-soft { animation: dsh-workflow-cat-pulse-soft 2.4s ease-in-out infinite; }
+@keyframes dsh-workflow-cat-pulse-soft { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.dsh-workflow-cat-scan { animation: dsh-workflow-cat-scan 2.3s linear infinite; }
+@keyframes dsh-workflow-cat-scan { 0% { transform: translateY(0); opacity: .15; } 12% { opacity: .8; } 88% { opacity: .8; } 100% { transform: translateY(74px); opacity: .15; } }
+.dsh-workflow-cat-progress { transform-box: fill-box; transform-origin: left center; animation: dsh-workflow-cat-progress 1.8s ease-in-out infinite alternate; }
+@keyframes dsh-workflow-cat-progress { from { transform: scaleX(.25); } to { transform: scaleX(.95); } }
+.dsh-workflow-cat-spark { transform-box: fill-box; transform-origin: center; animation: dsh-workflow-cat-spark 1.9s ease-in-out infinite; }
+.dsh-workflow-cat-spark--2 { animation-delay: .4s; }
+.dsh-workflow-cat-spark--3 { animation-delay: .85s; }
+.dsh-workflow-cat-spark--4 { animation-delay: 1.25s; }
+@keyframes dsh-workflow-cat-spark { 0%, 100% { transform: scale(.7) rotate(0deg); opacity: .35; } 50% { transform: scale(1.12) rotate(18deg); opacity: 1; } }
+.dsh-workflow-cat-steam { animation: dsh-workflow-cat-steam 2.8s ease-out infinite; }
+.dsh-workflow-cat-steam--2 { animation-delay: .9s; }
+@keyframes dsh-workflow-cat-steam { 0% { transform: translateY(0); opacity: 0; } 25% { opacity: .75; } 100% { transform: translateY(-9px); opacity: 0; } }
+.dsh-workflow-cat-retry { transform-box: view-box; transform-origin: 297px 141px; animation: dsh-workflow-cat-spin 3.4s linear infinite; }
+.dsh-workflow-cat-retry--bubble { transform-origin: 226px 70px; }
+@keyframes dsh-workflow-cat-spin { to { transform: rotate(360deg); } }
+.dsh-workflow-cat-alert { animation: dsh-workflow-cat-alert 1.5s ease-in-out infinite; }
+@keyframes dsh-workflow-cat-alert { 0%, 100% { transform: translate(0, 0); } 35% { transform: translate(-1.4px, .6px); } 70% { transform: translate(1.3px, -.5px); } }
+.dsh-workflow-cat-flicker { animation: dsh-workflow-cat-flicker 1.6s steps(2, end) infinite; }
+@keyframes dsh-workflow-cat-flicker { 0%, 100% { opacity: 1; } 50% { opacity: .72; } }
+.dsh-workflow-cat-cursor { animation: dsh-workflow-cat-cursor 1.1s steps(2, end) infinite; }
+@keyframes dsh-workflow-cat-cursor { 0%, 49% { opacity: 1; } 50%, 100% { opacity: .12; } }
+.dsh-workflow-cat-bob { animation: dsh-workflow-cat-bob 2.6s ease-in-out infinite; }
+@keyframes dsh-workflow-cat-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.4px); } }
+/* —— 详情页/窄屏响应式：不改变根节点固定高度，不产生整页滚动条 —— */
+@media (max-width: 980px) {
+  .dsh-workflow-topbar { padding: 9px 12px; gap: 8px 10px; }
+  .dsh-workflow-topbar .dsh-workflow-subtitle { display: none; }
+  .dsh-workflow-topbar-fields { flex: 1 1 100%; order: 3; }
+  .dsh-workflow-topbar-actions { margin-left: auto; }
+  .dsh-workflow-canvas-tools { top: 10px; right: 10px; padding: 5px; }
+  .dsh-workflow-tool-btn { width: 32px; height: 32px; }
+  .dsh-workflow-canvas-hint { display: none; }
+  .dsh-workflow-rundock { left: 10px; bottom: 10px; max-width: calc(100% - 20px); flex-wrap: wrap; row-gap: 6px; }
+  .dsh-workflow-detail-head { padding: 11px 14px 10px; }
+  .dsh-workflow-detail-scroll { padding: 14px 14px 34px; }
+  .dsh-workflow-detail-back { height: 30px; padding: 0 8px; }
+  .dsh-workflow-detail-title { font-size: 18px; }
+  .dsh-workflow-input-row { grid-template-columns: 1fr; }
+  .dsh-workflow-statecard { padding: 20px 18px 18px; border-radius: 20px; }
   .dsh-workflow-split { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .dsh-workflow-topbar .dsh-workflow-brand { max-width: 100%; }
+  .dsh-workflow-topbar-actions { width: 100%; justify-content: flex-start; margin-left: 0; }
+  .dsh-workflow-canvas-overlay { padding: 14px; }
+  .dsh-workflow-canvas-hint { display: none; }
+  .dsh-workflow-stagesummary-art { width: 132px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-workflow-root * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .dsh-workflow-cat-scan { display: none; }
 }
 `;
 
@@ -2819,21 +3582,2074 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
                 h('div', { className: 'dsh-workflow-audit-payload' }, JSON.stringify(entry.payload))))))) : null);
     }
 
+    // -------------------------------------------------------------------------
+    // 画布模型、布局/视图持久化与节点状态映射
+    // -------------------------------------------------------------------------
+    // 设计要点（维护时优先看这里）：
+    // - 世界坐标：锚点固定在世界原点右侧 (0, CANVAS_ANCHOR_Y)，阶段 i 默认位于
+    //   (CANVAS_START_X + i * CANVAS_STAGE_STEP, 0)，水平排布；拖拽只改阶段位置。
+    // - 视图：{ x, y, scale } 对应 world 的 `translate(x,y) scale(scale)`；缩放范围
+    //   CANVAS_MIN_SCALE(0.35)–CANVAS_MAX_SCALE(2)，适应画布额外上限 CANVAS_FIT_MAX_SCALE(1.25)，
+    //   单阶段时保持饱满、32 阶段时允许缩到 0.35 再平移浏览。
+    // - 持久化：localStorage 键前缀 `dsh-workflow.canvas.v1`，视图键与节点位置键都包含
+    //   workspaceId + definitionId（位置键再含 stageId），因此不同工作区的画布互不串扰；
+    //   JSON 解析/数值一律容错，localStorage 不可用（隐私模式/配额）时静默降级为内存布局。
+    // - 节点状态映射（deriveStageNodeState）：把 run.status / runStage.status / 人工门禁
+    //   pending 映射到猫的姿态（pose）+ 徽章文案（statusKey）+ 色调（tone）+ 醒目标签。
+    //   未启动（无 run）与 pending/queued 都使用 idle 打盹姿态；retry_wait 用带闹钟的
+    //   retry；paused 用后仰暂停；cancelled 用灰屏收起；waiting_gate 且自动门禁用 review；
+    //   waiting_user 或人工门禁 pending 用 approval；succeeded → success；failed /
+    //   waiting_attention → alert。节点状态仅从 Host 数据推导，前端不自行推进状态机。
+    /** 画布上的阶段节点对应会话标题：`<工作流名>_<阶段名>`（与 Host 设置的 DSH 会话标题一致）。 */
+    function sessionTitleFor(definitionName: string, stageName: string): string {
+      return `${definitionName || 'workflow'}_${stageName}`;
+    }
+
     /**
-     * 空态/引导卡。
-     * - hasWorkspace=false：提示先添加/选择工作区；
-     * - hasWorkspace=true：提示从左侧选择工作流定义或运行（此时尚无选中项，或列表为空）。
-     * 纯展示，不发起加载也不包含重试按钮（加载错误由 loadErrorCard 负责）。
+     * 取某工作流定义对应的运行列表并按更新时间倒序排列（最新在前）：
+     * - 运行下拉只展示当前定义的 runs，默认选择最新 run；列表刷新后若当前 run 仍存在则保留；
+     * - updatedAt 解析失败（NaN）的运行排到最后；时间相同按 id 稳定排序，保证选择确定。
      */
-    function Overview(props: OverviewProps): ReactElement {
-      const { t, hasWorkspace } = props;
-      return h('div', { className: 'dsh-workflow-stack' },
-        h('section', { className: 'dsh-workflow-card' },
-          h('h2', { className: 'dsh-workflow-section-title' }, t('title')),
-          hasWorkspace ? h(React.Fragment, null,
-            h('p', { className: 'dsh-workflow-muted', style: { marginTop: 0 } }, t('selectDefinition')),
-            h('p', { className: 'dsh-workflow-muted' }, t('selectRun')))
-            : h('p', { className: 'dsh-workflow-muted', style: { margin: 0 } }, t('noWorkspaces'))));
+    function runsForDefinition(runs: WorkflowRunSummary[], definitionId: string | null): WorkflowRunSummary[] {
+      if (!definitionId) return [];
+      return runs.filter((run) => run.definitionId === definitionId).slice().sort((left, right) => {
+        const leftTime = Date.parse(left.updatedAt);
+        const rightTime = Date.parse(right.updatedAt);
+        const a = Number.isNaN(leftTime) ? -Infinity : leftTime;
+        const b = Number.isNaN(rightTime) ? -Infinity : rightTime;
+        if (b !== a) return b - a;
+        // 更新时间相同（或都无效）时优先活动运行（非 succeeded/cancelled），再按 id 稳定排序。
+        const leftActive = ['succeeded', 'cancelled'].includes(left.status) ? 1 : 0;
+        const rightActive = ['succeeded', 'cancelled'].includes(right.status) ? 1 : 0;
+        if (leftActive !== rightActive) return leftActive - rightActive;
+        return left.id.localeCompare(right.id);
+      });
+    }
+
+    /** 阶段在定义中的两位序号（超出 99 时保持原数字宽度，不截断）。 */
+    function stageOrdinal(index: number): string {
+      return String(index + 1).padStart(2, '0');
+    }
+
+    /** 数字夹取：用于缩放比例与容错存储值。 */
+    function clampNumber(value: number, min: number, max: number): number {
+      return Math.min(max, Math.max(min, value));
+    }
+
+    /** 画布世界坐标点（单位与节点尺寸一致，均为 CSS px 的世界单位）。 */
+    interface CanvasPoint {
+      x: number;
+      y: number;
+    }
+
+    /** 画布视图：平移 + 缩放；`translate(x,y) scale(scale)` 的世界变换参数。 */
+    interface CanvasView {
+      x: number;
+      y: number;
+      scale: number;
+    }
+
+    /** 阶段 id → 世界坐标；缺失的阶段在渲染/同步时补默认位置。 */
+    type CanvasPositions = Record<string, CanvasPoint>;
+
+    /** 详情页视图：null 表示画布；definition 表示定义详情；stage 表示某阶段详情（含只读参数或运行面板）。 */
+    type DetailView = { kind: 'definition' } | { kind: 'stage'; stageId: string };
+
+    /** CanvasStage 挂载时从 localStorage 恢复的初始状态；view 为 null 表示需要首次 fit。 */
+    interface CanvasInitialState {
+      positions: CanvasPositions;
+      view: CanvasView | null;
+    }
+
+    /** 猫姿态：驱动猫工位 SVG 的动作、表情、项圈颜色与显示器内容。 */
+    type CatPose = 'idle' | 'work' | 'review' | 'approval' | 'paused' | 'retry' | 'cancelled' | 'success' | 'alert';
+
+    /** 节点状态派生结果：pose 驱动视觉，statusKey 驱动徽章文案，tone 驱动色彩与描边。 */
+    interface StageNodeState {
+      pose: CatPose;
+      statusKey: string;
+      tone: BadgeTone;
+      /** 需要在画布节点上醒目标出的状态 key（人工审批/失败/等待关注）；null 表示不额外标旗。 */
+      flagKey: string | null;
+      /** 当前阶段（仅活动 run 的 currentStageId）显示“当前”小标记。 */
+      current: boolean;
+    }
+
+    /** 节点门禁进度：有评估结果时显示 passed/total，否则显示自动/人工门禁数量。 */
+    interface StageGateProgress {
+      passed: number;
+      total: number;
+      hasResults: boolean;
+      failed: boolean;
+      auto: number;
+      manual: number;
+    }
+
+    // 画布几何常量：节点尺寸必须与 CSS 中 .dsh-workflow-anchor（276px）与
+    // .dsh-workflow-pod（286px）保持一致；修改样式尺寸时同步更新这里，否则 fit 会偏移。
+    const CANVAS_ANCHOR_WIDTH = 276;
+    const CANVAS_ANCHOR_HEIGHT = 268;
+    const CANVAS_POD_WIDTH = 286;
+    const CANVAS_POD_HEIGHT = 332;
+    const CANVAS_ANCHOR_Y = Math.round((CANVAS_POD_HEIGHT - CANVAS_ANCHOR_HEIGHT) / 2);
+    const CANVAS_START_X = CANVAS_ANCHOR_WIDTH + 104;
+    const CANVAS_STAGE_STEP = CANVAS_POD_WIDTH + 76;
+    const CANVAS_MIN_SCALE = 0.35;
+    const CANVAS_MAX_SCALE = 2;
+    const CANVAS_FIT_MAX_SCALE = 1.25;
+    const CANVAS_SAFE_X = 80;
+    const CANVAS_SAFE_TOP = 74;
+    const CANVAS_SAFE_BOTTOM = 90;
+    const CANVAS_DRAG_THRESHOLD = 5;
+    const CANVAS_STORAGE_PREFIX = 'dsh-workflow.canvas.v1';
+    const CANVAS_ANCHOR_POINT: CanvasPoint = { x: 0, y: CANVAS_ANCHOR_Y };
+
+    /** 工作流视图存储键：含 workspaceId + definitionId，保证工作区之间互相隔离。 */
+    function canvasViewStorageKey(workspaceId: string, definitionId: string): string {
+      return `${CANVAS_STORAGE_PREFIX}:view:${encodeURIComponent(workspaceId)}:${encodeURIComponent(definitionId)}`;
+    }
+
+    /** 阶段位置存储键：含 workspaceId + definitionId + stageId，按阶段原子写入。 */
+    function canvasPositionStorageKey(workspaceId: string, definitionId: string, stageId: string): string {
+      return `${CANVAS_STORAGE_PREFIX}:pos:${encodeURIComponent(workspaceId)}:${encodeURIComponent(definitionId)}:${encodeURIComponent(stageId)}`;
+    }
+
+    /** 读取 localStorage；任何异常（禁用/配额/非浏览器环境）都静默返回 null。 */
+    function safeStorageGet(key: string): string | null {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return null;
+        return window.localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }
+
+    /** 写入 localStorage；失败时静默降级（本会话仍保留内存状态）。 */
+    function safeStorageSet(key: string, value: string): void {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return;
+        window.localStorage.setItem(key, value);
+      } catch { /* storage unavailable: layout still works in memory */ }
+    }
+
+    /** 删除 localStorage 键；失败时静默忽略。 */
+    function safeStorageRemove(key: string): void {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return;
+        window.localStorage.removeItem(key);
+      } catch { /* ignore */ }
+    }
+
+    /** 从 JSON 值里取有限数字，否则 null；用于容错解析 localStorage。 */
+    function finiteNumber(value: unknown): number | null {
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    }
+
+    /** 读取并校验已保存的视图；缺失/损坏/NaN 时返回 null（调用方将自动 fit）。 */
+    function loadCanvasView(workspaceId: string, definitionId: string): CanvasView | null {
+      const raw = safeStorageGet(canvasViewStorageKey(workspaceId, definitionId));
+      if (!raw) return null;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!isRecord(parsed)) return null;
+        const x = finiteNumber(parsed.x);
+        const y = finiteNumber(parsed.y);
+        const scale = finiteNumber(parsed.scale);
+        if (x === null || y === null || scale === null) return null;
+        return { x, y, scale: clampNumber(scale, CANVAS_MIN_SCALE, CANVAS_MAX_SCALE) };
+      } catch {
+        return null;
+      }
+    }
+
+    /** 阶段默认位置（水平自动布局）：锚点左侧，阶段从 CANVAS_START_X 起等距排布。 */
+    function defaultCanvasPositions(stages: WorkflowStageDefinition[]): CanvasPositions {
+      const positions: CanvasPositions = {};
+      stages.forEach((stage, index) => {
+        positions[stage.id] = { x: CANVAS_START_X + index * CANVAS_STAGE_STEP, y: 0 };
+      });
+      return positions;
+    }
+
+    /**
+     * 读取阶段位置并与当前定义的默认位置合并：已保存且合法的坐标优先，新阶段补默认位置。
+     * 只读取当前定义中存在的 stageId，避免旧定义残留节点位置。
+     */
+    function loadCanvasPositions(workspaceId: string, definitionId: string, stages: WorkflowStageDefinition[]): CanvasPositions {
+      const positions = defaultCanvasPositions(stages);
+      for (const stage of stages) {
+        const raw = safeStorageGet(canvasPositionStorageKey(workspaceId, definitionId, stage.id));
+        if (!raw) continue;
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (!isRecord(parsed)) continue;
+          const x = finiteNumber(parsed.x);
+          const y = finiteNumber(parsed.y);
+          if (x === null || y === null) continue;
+          positions[stage.id] = { x, y };
+        } catch { /* ignore malformed position entries */ }
+      }
+      return positions;
+    }
+
+    /** 组件挂载时的初始状态：同时恢复当前 workspace+definition 的节点位置与视图。 */
+    function loadCanvasInitial(workspaceId: string, definitionId: string, stages: WorkflowStageDefinition[]): CanvasInitialState {
+      return {
+        positions: loadCanvasPositions(workspaceId, definitionId, stages),
+        view: loadCanvasView(workspaceId, definitionId),
+      };
+    }
+
+    /** 持久化视图（pan/zoom/fit/reset 后调用）；失败静默。 */
+    function saveCanvasView(workspaceId: string, definitionId: string, view: CanvasView): void {
+      safeStorageSet(canvasViewStorageKey(workspaceId, definitionId), JSON.stringify({ x: view.x, y: view.y, scale: view.scale }));
+    }
+
+    /** 持久化单个阶段位置（拖拽结束时调用）。 */
+    function saveCanvasPosition(workspaceId: string, definitionId: string, stageId: string, point: CanvasPoint): void {
+      safeStorageSet(canvasPositionStorageKey(workspaceId, definitionId, stageId), JSON.stringify({ x: point.x, y: point.y }));
+    }
+
+    /**
+     * 清除当前定义所有阶段的位置（重置布局）：先按当前阶段逐项删除，再扫描 localStorage
+     * 前缀清理该 workspace+definition 下已不存在阶段的历史位置键（容错存储不可用）。
+     * 新阶段出现时会自动补默认位置。
+     */
+    function clearCanvasPositions(workspaceId: string, definitionId: string, stages: WorkflowStageDefinition[]): void {
+      for (const stage of stages) {
+        safeStorageRemove(canvasPositionStorageKey(workspaceId, definitionId, stage.id));
+      }
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return;
+        const prefix = `${CANVAS_STORAGE_PREFIX}:pos:${encodeURIComponent(workspaceId)}:${encodeURIComponent(definitionId)}:`;
+        const keys: string[] = [];
+        for (let index = 0; index < window.localStorage.length; index += 1) {
+          const key = window.localStorage.key(index);
+          if (key && key.startsWith(prefix)) keys.push(key);
+        }
+        for (const key of keys) window.localStorage.removeItem(key);
+      } catch { /* ignore storage failures */ }
+    }
+
+    /**
+     * 计算“适应画布”的视图：
+     * - 包围盒包含锚点与所有阶段节点（使用世界坐标与几何常量）；
+     * - 安全区预留左右 80px（右侧避开缩放工具条）、顶部 74px、底部 90px（避开运行控制条/提示）；
+     * - scale 夹在 [CANVAS_MIN_SCALE, CANVAS_FIT_MAX_SCALE]：单阶段居中饱满，多阶段整体缩放；
+     * - 返回的 x/y 使内容包围盒在安全区内居中；若受最小 scale 限制导致内容仍大于安全区
+     *   （如 32 阶段），则改为左/上对齐安全区，保证锚点与起始阶段可见、可向右平移浏览。
+     *   调用方需保证 viewport 尺寸有效。
+     */
+    function computeCanvasFit(viewportWidth: number, viewportHeight: number, stages: WorkflowStageDefinition[], positions: CanvasPositions): CanvasView {
+      let minX = CANVAS_ANCHOR_POINT.x;
+      let minY = CANVAS_ANCHOR_POINT.y;
+      let maxX = CANVAS_ANCHOR_POINT.x + CANVAS_ANCHOR_WIDTH;
+      let maxY = CANVAS_ANCHOR_POINT.y + CANVAS_ANCHOR_HEIGHT;
+      for (const stage of stages) {
+        const point = positions[stage.id] || { x: CANVAS_START_X, y: 0 };
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x + CANVAS_POD_WIDTH);
+        maxY = Math.max(maxY, point.y + CANVAS_POD_HEIGHT);
+      }
+      const contentWidth = Math.max(1, maxX - minX);
+      const contentHeight = Math.max(1, maxY - minY);
+      const availableWidth = Math.max(160, viewportWidth - CANVAS_SAFE_X * 2);
+      const availableHeight = Math.max(160, viewportHeight - CANVAS_SAFE_TOP - CANVAS_SAFE_BOTTOM);
+      const scale = clampNumber(
+        Math.min(availableWidth / contentWidth, availableHeight / contentHeight),
+        CANVAS_MIN_SCALE,
+        CANVAS_FIT_MAX_SCALE,
+      );
+      const scaledWidth = contentWidth * scale;
+      const scaledHeight = contentHeight * scale;
+      // 能完整放下时居中；被最小 scale 夹住而放不下时靠左/上对齐，避免把起点（锚点/阶段 1）甩到屏幕外。
+      const offsetX = scaledWidth <= availableWidth ? (availableWidth - scaledWidth) / 2 : 0;
+      const offsetY = scaledHeight <= availableHeight ? (availableHeight - scaledHeight) / 2 : 0;
+      return {
+        x: CANVAS_SAFE_X + offsetX - minX * scale,
+        y: CANVAS_SAFE_TOP + offsetY - minY * scale,
+        scale,
+      };
+    }
+
+    /** 阶段最新一次尝试（数组末项约定为最新；RunPanel 同样按此约定）。 */
+    function latestStageAttempt(runStage: WorkflowRunStage | null): WorkflowAttempt | null {
+      if (!runStage) return null;
+      const attempts = runStage.attemptRecords || [];
+      return attempts.length > 0 ? attempts[attempts.length - 1] : null;
+    }
+
+    /** 阶段当前会话 id：优先最新尝试的 sessionId，否则回退 stage.sessionIds 最后一项。 */
+    function stageSessionId(runStage: WorkflowRunStage | null): string | null {
+      if (!runStage) return null;
+      const attempt = latestStageAttempt(runStage);
+      if (attempt && attempt.sessionId) return attempt.sessionId;
+      const ids = runStage.sessionIds || [];
+      return ids.length > 0 ? ids[ids.length - 1] : null;
+    }
+
+    /** 阶段首个 manual 门禁在最新 attempt 中是否仍为 pending（决定是否等待人工审批姿态）。 */
+    function stageManualPending(stage: WorkflowStageDefinition, runStage: WorkflowRunStage | null): boolean {
+      const attempt = latestStageAttempt(runStage);
+      if (!attempt) return false;
+      const manualIndex = stage.gates.findIndex((gate) => gate.type === 'manual');
+      if (manualIndex < 0) return false;
+      return (attempt.gateResults || []).some((result) => result.gateIndex === manualIndex && result.status === 'pending');
+    }
+
+    /**
+     * 阶段节点状态映射（纯函数，无副作用）：
+     * - 无 run / 无 runStage → idle（未启动/待创建），徽章 notStarted / pending；
+     * - succeeded → success；failed / waiting_attention → alert（failure 红屏警觉）；
+     * - 当前阶段：run.status=waiting_user，或 waiting_gate 且人工门禁 pending → approval（等待审批）；
+     * - 当前阶段：run.status=paused（非终结）→ paused（优先于 waiting_gate/人工 pending，避免暂停时暗示可审批）；
+     * - waiting_gate 且非人工等待 → review（自动门禁审查）；
+     * - retry_wait → retry；cancelled → cancelled；
+     * - creating/dispatching/running → work（敲键盘）；queued / pending → idle（打盹）；
+     *   run 级 waiting_user/paused 只作用于当前阶段，下游未开始的 pending 阶段保持 idle。
+     * 状态优先级刻意让 succeeded 高于 run 级 paused/cancelled，避免已成功阶段被后续状态覆盖。
+     */
+    function deriveStageNodeState(stage: WorkflowStageDefinition, run: WorkflowRun | null, runStage: WorkflowRunStage | null): StageNodeState {
+      const current = Boolean(
+        run
+        && run.currentStageId === stage.id
+        && !['succeeded', 'cancelled'].includes(run.status),
+      );
+      if (!run || !runStage) {
+        return {
+          pose: 'idle',
+          statusKey: run ? 'pending' : 'notStarted',
+          tone: 'idle',
+          flagKey: null,
+          current: false,
+        };
+      }
+      const status = runStage.status;
+      if (status === 'succeeded') {
+        return { pose: 'success', statusKey: 'succeeded', tone: 'success', flagKey: null, current: false };
+      }
+      if (status === 'failed') {
+        return { pose: 'alert', statusKey: 'failed', tone: 'danger', flagKey: 'failed', current };
+      }
+      if (status === 'waiting_attention') {
+        return { pose: 'alert', statusKey: 'waiting_attention', tone: 'danger', flagKey: 'waiting_attention', current };
+      }
+      // run 级等待/暂停只影响当前阶段：下游尚未开始的阶段仍保持 idle（未创建/打盹），
+      // 避免一个阶段等待审批时后续所有节点都显示“等待人工审批/已暂停”。
+      if (run.status === 'waiting_user' && (current || status === 'waiting_gate')) {
+        return { pose: 'approval', statusKey: 'waiting_user', tone: 'warn', flagKey: 'waiting_user', current };
+      }
+      // 暂停是 run 级状态：优先于 waiting_gate / 人工门禁 pending 展示暂停姿态，
+      // 避免暂停期间仍暗示可以审批（Host 暂停时不会评估门禁/接受决定）。
+      if (run.status === 'paused' && current) {
+        return { pose: 'paused', statusKey: 'paused', tone: 'warn', flagKey: null, current };
+      }
+      if (status === 'waiting_gate') {
+        if (stageManualPending(stage, runStage)) {
+          return { pose: 'approval', statusKey: 'waiting_user', tone: 'warn', flagKey: 'waiting_user', current };
+        }
+        return { pose: 'review', statusKey: 'waiting_gate', tone: 'warn', flagKey: null, current };
+      }
+      if (status === 'retry_wait') {
+        return { pose: 'retry', statusKey: 'retry_wait', tone: 'warn', flagKey: null, current };
+      }
+      if (status === 'cancelled' || (run.status === 'cancelled' && run.currentStageId === stage.id)) {
+        return { pose: 'cancelled', statusKey: 'cancelled', tone: 'idle', flagKey: null, current: false };
+      }
+      if (status === 'creating' || status === 'dispatching' || status === 'running') {
+        return { pose: 'work', statusKey: status, tone: 'brand', flagKey: null, current };
+      }
+      if (status === 'queued') {
+        return { pose: 'idle', statusKey: 'queued', tone: 'warn', flagKey: null, current };
+      }
+      return {
+        pose: 'idle',
+        statusKey: status || 'pending',
+        tone: statusTone(status),
+        flagKey: null,
+        current,
+      };
+    }
+
+    /**
+     * 计算节点的门禁进度：从最新 attempt 的 gateResults 统计通过数（只认定义内合法下标），
+     * 无评估结果时返回自动/人工门禁数量。失败结果仅用于给门禁 chip 上红色，不影响 passed 计数。
+     */
+    function stageGateProgress(stage: WorkflowStageDefinition, runStage: WorkflowRunStage | null): StageGateProgress {
+      const auto = stage.gates.filter((gate) => gate.type !== 'manual').length;
+      const manual = stage.gates.length - auto;
+      const attempt = latestStageAttempt(runStage);
+      const results = attempt ? attempt.gateResults || [] : [];
+      let passed = 0;
+      let failed = false;
+      for (const result of results) {
+        if (result.gateIndex < 0 || result.gateIndex >= stage.gates.length) continue;
+        if (result.status === 'passed') passed += 1;
+        if (result.status === 'failed') failed = true;
+      }
+      return { passed, total: stage.gates.length, hasResults: results.length > 0, failed, auto, manual };
+    }
+
+    /** 节点铭牌上的门禁文案：有评估结果显示 passed/total，否则显示自动/人工数量。 */
+    function stageGateLabel(t: Translate, progress: StageGateProgress): string {
+      if (progress.hasResults) return t('gateProgress', { passed: progress.passed, total: progress.total });
+      return t('gateMix', { auto: progress.auto, manual: progress.manual });
+    }
+
+    /** 模型覆盖的只读展示文本：provider/model + 可选 reasoningEffort/maxTokens；缺省为宿主默认。 */
+    function modelOverrideLabel(t: Translate, model?: WorkflowModelOverride): string {
+      if (!model) return t('modelNone');
+      const parts: string[] = [];
+      if (model.reasoningEffort) parts.push(`effort ${model.reasoningEffort}`);
+      if (model.maxTokens !== undefined) parts.push(`max ${model.maxTokens}`);
+      return parts.length > 0 ? `${model.provider}/${model.model} (${parts.join(' · ')})` : `${model.provider}/${model.model}`;
+    }
+
+    /**
+     * 判断阶段会话能否打开（详情页顶栏按钮显隐），与 RunPanel 的 stageCanOpen 推导保持一致：
+     * 最新 attempt 已有 session、未处于 create 失败相位、stage.sessionIds 包含该 session、
+     * stage 状态不是 pending/creating。仍使用本地推导而不读取 actions.openSession。
+     */
+    function stageCanOpenSession(detail: WorkflowRunDetail | null, stageId: string): boolean {
+      if (!detail) return false;
+      const stage = detail.run.stages[stageId];
+      if (!stage) return false;
+      const attempts = stage.attemptRecords || [];
+      const attempt = attempts.length > 0 ? attempts[attempts.length - 1] : null;
+      if (!attempt || !attempt.sessionId || attempt.failure?.phase === 'create') return false;
+      return (stage.sessionIds || []).includes(attempt.sessionId) && !['pending', 'creating'].includes(stage.status);
+    }
+
+    // -------------------------------------------------------------------------
+    // 原创猫工位内联 SVG（CatWorkstation）
+    // -------------------------------------------------------------------------
+    // 视觉说明：黑猫坐在白色办公椅上，面前是白色办公桌、键盘与蓝色显示器，脖子上有
+    // 随状态变色的项圈和金色铃铛；旁边有绿植与冒热气的咖啡杯。全部图形由本文件用
+    // SVG 图元原创绘制（不引用外部图片/字体/图标库），颜色为固定的暖色 mini office
+    // 调色板，保证在浅色与深色画布上都清晰。姿态由 CatPose 驱动（至少 9 种）：
+    //   idle（待运行/排队/打盹 zzz）、work（敲键盘 + 终端进度）、review（抱纸审查 +
+    //   浏览器扫描线）、approval（抬头等待 + 审批时钟气泡）、paused（后仰暂停符号）、
+    //   retry（打盹 + 重试闹钟）、cancelled（收工 + 停止符）、success（庆祝 + 绿勾星光）、
+    //   alert（警觉 + 红屏警告）。
+    // 无障碍：整个 SVG 使用 aria-hidden，状态语义完全由节点文字徽章/flag 与 aria-label
+    // 承担。动效只使用轻量 CSS 动画类（见 CSS 的 .dsh-workflow-cat-*），在
+    // prefers-reduced-motion: reduce 下被统一关闭；SVG gradient/clipPath 的 id 通过
+    // uid 参数按节点隔离，避免多个节点同时渲染时 id 冲突。
+
+    /** 每种姿态的固定插画调色板（项圈、显示器渐变、暖光、强调色）。 */
+    const CAT_PALETTES: Record<CatPose, { collar: string; screenA: string; screenB: string; glow: string; accent: string }> = {
+      idle: { collar: '#7cc4f8', screenA: '#35588f', screenB: '#1f3558', glow: '#ffd9a8', accent: '#8fb7ef' },
+      work: { collar: '#fbbf24', screenA: '#3b82f6', screenB: '#1d4ed8', glow: '#ffd7a8', accent: '#60a5fa' },
+      review: { collar: '#c084fc', screenA: '#6366f1', screenB: '#312e81', glow: '#e3d5ff', accent: '#a78bfa' },
+      approval: { collar: '#fb923c', screenA: '#8b5cf6', screenB: '#4c1d95', glow: '#ffe0b8', accent: '#fbbf24' },
+      paused: { collar: '#a5b4fc', screenA: '#475569', screenB: '#1e293b', glow: '#fde6c4', accent: '#94a3b8' },
+      retry: { collar: '#fcd34d', screenA: '#d97706', screenB: '#78350f', glow: '#ffe3b0', accent: '#f59e0b' },
+      cancelled: { collar: '#cbd5e1', screenA: '#475569', screenB: '#1f2937', glow: '#f5e3c8', accent: '#94a3b8' },
+      success: { collar: '#4ade80', screenA: '#10b981', screenB: '#047857', glow: '#ffe8b5', accent: '#34d399' },
+      alert: { collar: '#f87171', screenA: '#ef4444', screenB: '#7f1d1d', glow: '#ffd6c9', accent: '#f87171' },
+    };
+
+    /** CatWorkstation 的 props：pose 决定姿态/屏幕内容，uid 用于隔离 SVG defs 的 id。 */
+    interface CatWorkstationProps {
+      pose: CatPose;
+      uid: string;
+    }
+
+    /**
+     * 原创黑猫工位场景（viewBox 0 0 400 300）。绘制顺序：墙面/挂钟/地毯 → 白椅靠背 →
+     * 猫尾/身体/头（含耳朵、眼睛、项圈、铃铛） → 办公桌/桌腿 → 椅脚 → 显示器（屏幕内容
+     * 按姿态绘制并裁剪在屏幕圆角内） → 键盘/绿植/咖啡 → 前爪与持物（手臂在桌面上方） →
+     * 漂浮状态图形（zzz、审批/暂停/重试/停止/警告气泡、庆祝星光）。
+     * 这是纯展示组件：无状态、无事件、无网络请求，所有动画由 CSS 类驱动。
+     */
+    function CatWorkstation(props: CatWorkstationProps): ReactElement {
+      const pose = props.pose;
+      const palette = CAT_PALETTES[pose];
+      const uid = String(props.uid || 'scene').replace(/[^a-zA-Z0-9_-]/g, '-');
+      const wallId = `wf-cat-wall-${uid}`;
+      const glowId = `wf-cat-glow-${uid}`;
+      const screenId = `wf-cat-screen-${uid}`;
+      const deskId = `wf-cat-desk-${uid}`;
+      const screenClipId = `wf-cat-screenclip-${uid}`;
+
+      // —— 头部姿态与眼睛/嘴型 ——
+      const headTransform: Record<CatPose, string> = {
+        idle: 'translate(3 19) rotate(8 166 150)',
+        work: 'translate(0 0)',
+        review: 'translate(2 4) rotate(4 166 145)',
+        approval: 'translate(-1 -5) rotate(-5 166 140)',
+        paused: 'translate(2 2) rotate(6 166 145)',
+        retry: 'translate(3 18) rotate(8 166 150)',
+        cancelled: 'translate(3 16) rotate(8 166 150)',
+        success: 'translate(0 -4) rotate(-2 166 140)',
+        alert: 'translate(-1 -3) rotate(-2 166 140)',
+      };
+      const tailPaths: Record<CatPose, string> = {
+        idle: 'M146 198 C116 207 101 188 114 170',
+        work: 'M146 198 C114 209 98 190 108 170',
+        review: 'M146 198 C118 206 104 190 114 174',
+        approval: 'M146 198 C117 204 103 187 114 172',
+        paused: 'M146 199 C120 213 100 199 108 183',
+        retry: 'M146 198 C116 207 101 189 114 172',
+        cancelled: 'M146 200 C119 212 103 200 110 186',
+        success: 'M147 197 C118 200 105 176 122 157',
+        alert: 'M146 198 C115 211 99 199 106 182',
+      };
+
+      /** 睁开的猫眼：黄绿色虹膜 + 竖瞳 + 高光；lookX/lookY 控制视线，rx/ry 控制大小。 */
+      const openEye = (key: string, cx: number, cy: number, lookX: number, lookY: number, rx: number, ry: number): ReactElement => h('g', { key },
+        h('ellipse', { cx, cy, rx, ry, fill: '#d9f28c' }),
+        h('ellipse', { cx: cx + lookX, cy: cy + lookY, rx: Math.max(1.8, rx * 0.38), ry: Math.max(2.8, ry * 0.72), fill: '#15141a' }),
+        h('circle', { cx: cx - rx * 0.32, cy: cy - ry * 0.42, r: 1.25, fill: '#fffdf5', opacity: 0.95 }),
+      );
+      const eyes: ReactElement[] = [];
+      if (pose === 'success') {
+        eyes.push(
+          h('path', { key: 'eye-l', d: 'M148 139 Q154.5 131 161 139', fill: 'none', stroke: '#f3eadf', strokeWidth: 2.3, strokeLinecap: 'round' }),
+          h('path', { key: 'eye-r', d: 'M170 139 Q176.5 131 183 139', fill: 'none', stroke: '#f3eadf', strokeWidth: 2.3, strokeLinecap: 'round' }),
+        );
+      } else if (pose === 'idle' || pose === 'retry' || pose === 'cancelled') {
+        eyes.push(
+          h('path', { key: 'eye-l', d: 'M148.5 138 Q154.5 143 160.5 138', fill: 'none', stroke: '#f3eadf', strokeWidth: 2.1, strokeLinecap: 'round' }),
+          h('path', { key: 'eye-r', d: 'M170.5 138 Q176.5 143 182.5 138', fill: 'none', stroke: '#f3eadf', strokeWidth: 2.1, strokeLinecap: 'round' }),
+        );
+      } else if (pose === 'paused') {
+        eyes.push(
+          h('path', { key: 'eye-l', d: 'M148 137 Q154.5 142 161 137', fill: 'none', stroke: '#f3eadf', strokeWidth: 2.1, strokeLinecap: 'round' }),
+          h('path', { key: 'eye-r', d: 'M170 137 Q176.5 142 183 137', fill: 'none', stroke: '#f3eadf', strokeWidth: 2.1, strokeLinecap: 'round' }),
+          h('circle', { key: 'eye-l-dot', cx: 155.5, cy: 140, r: 1.5, fill: '#f3eadf', opacity: 0.8 }),
+          h('circle', { key: 'eye-r-dot', cx: 176, cy: 140, r: 1.5, fill: '#f3eadf', opacity: 0.8 }),
+        );
+      } else if (pose === 'alert') {
+        eyes.push(
+          openEye('eye-l', 154.5, 137, 0, 0, 7, 8.4),
+          openEye('eye-r', 176.5, 137, 0, 0, 7, 8.4),
+          h('path', { key: 'brow-l', d: 'M146.5 125 L161 128.5', fill: 'none', stroke: '#f3eadf', strokeWidth: 2, strokeLinecap: 'round' }),
+          h('path', { key: 'brow-r', d: 'M170 128.5 L184.5 125', fill: 'none', stroke: '#f3eadf', strokeWidth: 2, strokeLinecap: 'round' }),
+        );
+      } else if (pose === 'approval') {
+        eyes.push(
+          openEye('eye-l', 154.5, 136, 0, -2.2, 6.4, 7.6),
+          openEye('eye-r', 176.5, 136, 0, -2.2, 6.4, 7.6),
+          h('path', { key: 'brow-l', d: 'M147 125 Q154 120 161 123.5', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.8, strokeLinecap: 'round' }),
+          h('path', { key: 'brow-r', d: 'M170 123.5 Q177 120 184 125', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.8, strokeLinecap: 'round' }),
+        );
+      } else if (pose === 'review') {
+        eyes.push(
+          openEye('eye-l', 154.5, 137.5, 1.2, 2.2, 5.8, 6.6),
+          openEye('eye-r', 176.5, 137.5, 1.2, 2.2, 5.8, 6.6),
+          h('path', { key: 'brow-l', d: 'M148 126 Q154.5 123.5 160 126', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.7, strokeLinecap: 'round' }),
+          h('path', { key: 'brow-r', d: 'M171 126 Q176.5 123.5 183 126', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.7, strokeLinecap: 'round' }),
+        );
+      } else {
+        // work：专注看向右侧显示器。
+        eyes.push(
+          openEye('eye-l', 154.5, 137, 2.4, 0.6, 5.8, 6.8),
+          openEye('eye-r', 176.5, 137, 2.4, 0.6, 5.8, 6.8),
+          h('path', { key: 'brow-l', d: 'M148 125.5 Q154.5 123 160 125.5', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.7, strokeLinecap: 'round' }),
+          h('path', { key: 'brow-r', d: 'M171 125.5 Q176.5 123 183 125.5', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.7, strokeLinecap: 'round' }),
+        );
+      }
+      const mouth: ReactElement[] = [];
+      if (pose === 'success') {
+        mouth.push(
+          h('path', { key: 'smile', d: 'M156 154 Q165 165 174 154', fill: 'none', stroke: '#f3eadf', strokeWidth: 2, strokeLinecap: 'round' }),
+          h('path', { key: 'tongue', d: 'M161 158 Q165 164 169 158 Z', fill: '#f38f8f', opacity: 0.95 }),
+        );
+      } else if (pose === 'alert') {
+        mouth.push(
+          h('ellipse', { key: 'mouth', cx: 165, cy: 156.5, rx: 3.2, ry: 3.8, fill: '#2a1f25', stroke: '#f3eadf', strokeWidth: 1.3, opacity: 0.9 }),
+        );
+      } else if (pose === 'idle' || pose === 'retry' || pose === 'cancelled') {
+        mouth.push(
+          h('path', { key: 'mouth', d: 'M160 154 Q165 158 170 154', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.7, strokeLinecap: 'round' }),
+        );
+      } else {
+        mouth.push(
+          h('path', { key: 'mouth-l', d: 'M165 152 Q161 157 157 154', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.6, strokeLinecap: 'round' }),
+          h('path', { key: 'mouth-r', d: 'M165 152 Q169 157 173 154', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.6, strokeLinecap: 'round' }),
+        );
+      }
+
+      // —— 耳朵：alert 时压平，其余保持竖立；内耳用暖粉 ——
+      const ears: ReactElement[] = pose === 'alert'
+        ? [
+          h('path', { key: 'ear-l', d: 'M136 130 C126 121 126 109 133 101 C145 103 154 109 160 117 Z', fill: '#23222b' }),
+          h('path', { key: 'ear-l-in', d: 'M140 123 C135 116 135 109 139 105 C145 108 149 112 152 117 Z', fill: '#e99a94' }),
+          h('path', { key: 'ear-r', d: 'M172 117 C180 107 190 101 199 103 C202 115 197 127 190 132 Z', fill: '#23222b' }),
+          h('path', { key: 'ear-r-in', d: 'M178 117 C183 111 188 107 193 106 C194 113 191 120 187 125 Z', fill: '#e99a94' }),
+        ]
+        : [
+          h('path', { key: 'ear-l', d: 'M137 124 C132 108 137 93 147 86 C155 94 159 105 160 114 Z', fill: '#23222b' }),
+          h('path', { key: 'ear-l-in', d: 'M143 116 C141 105 144 97 148 93 C152 99 154 106 155 113 Z', fill: '#f0a6a0' }),
+          h('path', { key: 'ear-r', d: 'M170 113 C174 100 182 90 190 86 C197 96 197 112 192 126 Z', fill: '#23222b' }),
+          h('path', { key: 'ear-r-in', d: 'M176 113 C179 103 184 97 188 94 C190 101 189 110 187 118 Z', fill: '#f0a6a0' }),
+        ];
+
+      // —— 头部组：项圈在头下方（会被下巴部分遮挡），铃铛最后绘制保证可见 ——
+      const headGroup = h('g', { key: 'head', transform: headTransform[pose] },
+        h('path', { key: 'collar', d: 'M137 158 C148 177 182 177 193 158', fill: 'none', stroke: palette.collar, strokeWidth: 8.5, strokeLinecap: 'round' }),
+        h('path', { key: 'collar-shine', d: 'M144 163 C153 172 176 172 186 163', fill: 'none', stroke: '#ffffff', strokeWidth: 1.5, strokeLinecap: 'round', opacity: 0.36 }),
+        ears,
+        h('ellipse', { key: 'skull', cx: 165, cy: 138, rx: 34, ry: 30.5, fill: '#22212a' }),
+        h('path', { key: 'skull-shine', d: 'M143 122 C149 111 161 106 173 107', fill: 'none', stroke: '#3b3948', strokeWidth: 2.2, strokeLinecap: 'round', opacity: 0.55 }),
+        // 脸颊绒毛
+        h('path', { key: 'cheek-l', d: 'M132 143 L125 147 L132 149 Z', fill: '#22212a' }),
+        h('path', { key: 'cheek-r', d: 'M198 143 L205 147 L198 149 Z', fill: '#22212a' }),
+        eyes,
+        h('path', { key: 'nose', d: 'M160.5 147 Q165 144.2 169.5 147 Q168 152.2 165 152.4 Q162 152.2 160.5 147 Z', fill: '#f08e8e' }),
+        mouth,
+        h('g', { key: 'whiskers', fill: 'none', stroke: '#f3eadf', strokeWidth: 1.15, strokeLinecap: 'round', opacity: 0.66 },
+          h('path', { d: 'M137 146 L118 142' }),
+          h('path', { d: 'M137 151 L116 153' }),
+          h('path', { d: 'M193 146 L212 142' }),
+          h('path', { d: 'M193 151 L214 153' }),
+        ),
+        h('circle', { key: 'bell', cx: 165, cy: 174.5, r: 5.6, fill: '#ffd166', stroke: '#b57e1a', strokeWidth: 1.4 }),
+        h('path', { key: 'bell-slit', d: 'M162.4 174.2 H167.6', fill: 'none', stroke: '#a56d13', strokeWidth: 1.2, strokeLinecap: 'round' }),
+        h('circle', { key: 'bell-clapper', cx: 165, cy: 177.2, r: 1.25, fill: '#a56d13' }),
+      );
+
+      // —— 显示器屏幕内容（坐标位于 256..338 × 100..184，被圆角 clipPath 裁剪） ——
+      const screen: ReactElement[] = [];
+      const codeLine = (key: string, x: number, y: number, width: number, fill: string, opacity = 1): ReactElement =>
+        h('rect', { key, x, y, width, height: 4, rx: 2, fill, opacity });
+      if (pose === 'idle') {
+        screen.push(
+          h('circle', { key: 'standby-ring', cx: 297, cy: 140, r: 25, fill: '#ffffff', opacity: 0.07 }),
+          h('path', { key: 'moon', d: 'M302 122 A15 15 0 1 0 310 144 A11.5 11.5 0 1 1 302 122 Z', fill: '#dbeafe', opacity: 0.92 }),
+          h('circle', { key: 'sd1', cx: 277, cy: 162, r: 2.6, fill: '#c7dcff', className: 'dsh-workflow-cat-pulse-soft' }),
+          h('circle', { key: 'sd2', cx: 297, cy: 162, r: 2.6, fill: '#c7dcff', opacity: 0.7 }),
+          h('circle', { key: 'sd3', cx: 317, cy: 162, r: 2.6, fill: '#c7dcff', opacity: 0.45 }),
+        );
+      } else if (pose === 'work') {
+        screen.push(
+          h('rect', { key: 'top', x: 256, y: 100, width: 82, height: 14, fill: '#0b1b36', opacity: 0.55 }),
+          h('circle', { key: 'd1', cx: 263, cy: 107, r: 1.7, fill: '#f87171' }),
+          h('circle', { key: 'd2', cx: 269, cy: 107, r: 1.7, fill: '#fbbf24' }),
+          h('circle', { key: 'd3', cx: 275, cy: 107, r: 1.7, fill: '#34d399' }),
+          h('rect', { key: 'prompt-cursor', x: 264, y: 122, width: 7, height: 4, rx: 2, fill: '#a7f3d0', className: 'dsh-workflow-cat-cursor' }),
+          codeLine('l1', 264, 130, 42, '#93c5fd'),
+          codeLine('l2', 270, 139, 36, '#fde68a'),
+          codeLine('l3', 264, 148, 48, '#bfdbfe'),
+          codeLine('l4', 264, 157, 28, '#86efac'),
+          h('rect', { key: 'track', x: 264, y: 169, width: 66, height: 6, rx: 3, fill: '#ffffff', opacity: 0.16 }),
+          h('rect', { key: 'bar', x: 264, y: 169, width: 66, height: 6, rx: 3, fill: '#bfdbfe', className: 'dsh-workflow-cat-progress' }),
+          h('rect', { key: 'scan', x: 256, y: 102, width: 82, height: 10, fill: '#ffffff', opacity: 0.1, className: 'dsh-workflow-cat-scan' }),
+        );
+      } else if (pose === 'review') {
+        screen.push(
+          h('rect', { key: 'chrome', x: 256, y: 100, width: 82, height: 15, fill: '#141438', opacity: 0.55 }),
+          h('circle', { key: 'd1', cx: 263, cy: 107.5, r: 1.7, fill: '#f87171' }),
+          h('circle', { key: 'd2', cx: 269, cy: 107.5, r: 1.7, fill: '#fbbf24' }),
+          h('circle', { key: 'd3', cx: 275, cy: 107.5, r: 1.7, fill: '#34d399' }),
+          h('rect', { key: 'url', x: 282, y: 104, width: 49, height: 7, rx: 3.5, fill: '#ffffff', opacity: 0.18 }),
+          codeLine('l1', 264, 124, 24, '#c4b5fd'),
+          codeLine('l2', 270, 133, 40, '#e0e7ff'),
+          codeLine('l3', 264, 142, 34, '#93c5fd'),
+          codeLine('l4', 270, 151, 44, '#e0e7ff'),
+          codeLine('l5', 264, 160, 24, '#86efac'),
+          codeLine('l6', 264, 169, 36, '#c4b5fd', 0.8),
+          h('rect', { key: 'scan', x: 256, y: 102, width: 82, height: 11, fill: '#c4b5fd', opacity: 0.34, className: 'dsh-workflow-cat-scan' }),
+          h('circle', { key: 'magnifier', cx: 315, cy: 160, r: 9, fill: '#172554', fillOpacity: 0.35, stroke: '#ffffff', strokeWidth: 2, opacity: 0.94 }),
+          h('path', { key: 'magnifier-handle', d: 'M322 167 L329 174', fill: 'none', stroke: '#ffffff', strokeWidth: 2.2, strokeLinecap: 'round', opacity: 0.94 }),
+        );
+      } else if (pose === 'approval') {
+        screen.push(
+          h('rect', { key: 'glow', x: 258, y: 108, width: 78, height: 68, rx: 10, fill: 'none', stroke: '#fbbf24', strokeWidth: 2, opacity: 0.55, className: 'dsh-workflow-cat-pulse-soft' }),
+          h('rect', { key: 'card', x: 263, y: 114, width: 68, height: 56, rx: 7, fill: '#fffdf7', opacity: 0.96 }),
+          h('circle', { key: 'clock', cx: 281, cy: 137, r: 10, fill: 'none', stroke: '#f59e0b', strokeWidth: 2.4 }),
+          h('path', { key: 'clock-hands', d: 'M281 131 V137 L286 140', fill: 'none', stroke: '#d97706', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          h('rect', { key: 'tl1', x: 296, y: 128, width: 26, height: 4, rx: 2, fill: '#c4b5fd' }),
+          h('rect', { key: 'tl2', x: 296, y: 137, width: 20, height: 4, rx: 2, fill: '#ddd6fe' }),
+          h('rect', { key: 'tl3', x: 296, y: 146, width: 24, height: 4, rx: 2, fill: '#ddd6fe' }),
+          h('rect', { key: 'btn-ok', x: 280, y: 156, width: 22, height: 9, rx: 4.5, fill: '#34d399' }),
+          h('rect', { key: 'btn-no', x: 306, y: 156, width: 20, height: 9, rx: 4.5, fill: '#f87171', opacity: 0.92 }),
+        );
+      } else if (pose === 'paused') {
+        screen.push(
+          h('rect', { key: 'dim', x: 256, y: 100, width: 82, height: 84, fill: '#0f172a', opacity: 0.32 }),
+          h('rect', { key: 'pause-l', x: 284, y: 124, width: 11, height: 34, rx: 4, fill: '#e2e8f0' }),
+          h('rect', { key: 'pause-r', x: 303, y: 124, width: 11, height: 34, rx: 4, fill: '#e2e8f0' }),
+          h('path', { key: 'line', d: 'M278 170 H316', fill: 'none', stroke: '#94a3b8', strokeWidth: 2.4, strokeLinecap: 'round', opacity: 0.65 }),
+        );
+      } else if (pose === 'retry') {
+        screen.push(
+          h('rect', { key: 'chrome', x: 256, y: 100, width: 82, height: 14, fill: '#3a1d05', opacity: 0.45 }),
+          h('circle', { key: 'd1', cx: 264, cy: 107, r: 1.7, fill: '#fde68a' }),
+          h('rect', { key: 'tl1', x: 272, y: 105, width: 32, height: 4, rx: 2, fill: '#fde68a', opacity: 0.8 }),
+          h('g', { key: 'retry-arc', className: 'dsh-workflow-cat-retry' },
+            h('circle', { cx: 297, cy: 141, r: 17, fill: 'none', stroke: '#fde68a', strokeWidth: 3, strokeLinecap: 'round', strokeDasharray: '80 27' }),
+            h('path', { d: 'M309 122 L317 131 L306 134 Z', fill: '#fde68a' }),
+          ),
+          codeLine('l1', 272, 168, 34, '#fde68a', 0.8),
+          codeLine('l2', 272, 176, 22, '#fcd34d', 0.55),
+        );
+      } else if (pose === 'cancelled') {
+        screen.push(
+          h('rect', { key: 'dim', x: 256, y: 100, width: 82, height: 84, fill: '#0f172a', opacity: 0.35 }),
+          h('rect', { key: 'stop', x: 287, y: 129, width: 20, height: 20, rx: 5, fill: 'none', stroke: '#e2e8f0', strokeWidth: 3.4 }),
+          h('path', { key: 'line', d: 'M280 172 H314', fill: 'none', stroke: '#94a3b8', strokeWidth: 2.4, strokeLinecap: 'round', opacity: 0.65 }),
+        );
+      } else if (pose === 'success') {
+        screen.push(
+          h('circle', { key: 'glow', cx: 298, cy: 141, r: 27, fill: '#ffffff', opacity: 0.14 }),
+          h('path', { key: 'check', d: 'M278 142 L292 156 L320 126', fill: 'none', stroke: '#ffffff', strokeWidth: 6, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          h('circle', { key: 'p1', cx: 269, cy: 118, r: 2.2, fill: '#ffffff', opacity: 0.8 }),
+          h('circle', { key: 'p2', cx: 324, cy: 150, r: 1.8, fill: '#fef3c7', opacity: 0.9 }),
+          h('circle', { key: 'p3', cx: 317, cy: 110, r: 1.6, fill: '#ffffff', opacity: 0.7 }),
+        );
+      } else if (pose === 'alert') {
+        screen.push(
+          h('g', { key: 'alert-group', className: 'dsh-workflow-cat-flicker' },
+            h('path', { d: 'M297 120 L317 157 H277 Z', fill: '#fef3c7', stroke: '#fde68a', strokeWidth: 2, strokeLinejoin: 'round' }),
+            h('rect', { x: 295.2, y: 132, width: 3.6, height: 12, rx: 1.8, fill: '#dc2626' }),
+            h('circle', { cx: 297, cy: 150.2, r: 2.3, fill: '#dc2626' }),
+          ),
+          h('rect', { key: 'hazard1', x: 260, y: 106, width: 14, height: 3, rx: 1.5, fill: '#fecaca', opacity: 0.8 }),
+          h('rect', { key: 'hazard2', x: 278, y: 106, width: 8, height: 3, rx: 1.5, fill: '#fecaca', opacity: 0.55 }),
+        );
+      }
+
+      // —— 前爪/手臂与持物（绘制在桌面之上，保证爪子搭在键盘/桌沿） ——
+      const fore: ReactElement[] = [];
+      const arm = (key: string, d: string): ReactElement => h('path', { key, d, fill: 'none', stroke: '#22212a', strokeWidth: 11, strokeLinecap: 'round' });
+      const paw = (key: string, cx: number, cy: number, rx = 9, ry = 7.2, rotate?: number, className?: string): ReactElement =>
+        h('ellipse', { key, cx, cy, rx, ry, fill: '#22212a', transform: rotate === undefined ? undefined : `rotate(${rotate} ${cx} ${cy})`, className });
+      if (pose === 'work') {
+        fore.push(
+          arm('arm-l', 'M183 185 C187 195 193 201 200 202'),
+          arm('arm-r', 'M190 183 C199 192 207 198 217 200'),
+          paw('paw-l', 200, 202, 9, 7.2, undefined, 'dsh-workflow-cat-paw-a'),
+          paw('paw-r', 218, 200, 9, 7.2, undefined, 'dsh-workflow-cat-paw-b'),
+          h('g', { key: 'tap-marks', fill: 'none', stroke: '#d7b06b', strokeWidth: 2, strokeLinecap: 'round', opacity: 0.6 },
+            h('path', { d: 'M181 186 L175 181' }),
+            h('path', { d: 'M187 176 L182 171' }),
+          ),
+        );
+      } else if (pose === 'review') {
+        fore.push(
+          h('g', { key: 'paper', transform: 'rotate(-7 226 165)' },
+            h('rect', { x: 200, y: 136, width: 56, height: 64, rx: 5, fill: '#fffdf8', stroke: '#d9cfbf', strokeWidth: 1.6 }),
+            h('rect', { x: 208, y: 144, width: 26, height: 4, rx: 2, fill: '#c4b5fd' }),
+            h('rect', { x: 207, y: 153, width: 36, height: 3, rx: 1.5, fill: '#d8d0c3' }),
+            h('rect', { x: 207, y: 160, width: 28, height: 3, rx: 1.5, fill: '#d8d0c3' }),
+            h('rect', { x: 207, y: 167, width: 34, height: 3, rx: 1.5, fill: '#d8d0c3' }),
+            h('path', { d: 'M230 184 L236 190 L247 178', fill: 'none', stroke: '#10b981', strokeWidth: 3.2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          ),
+          arm('arm-l', 'M183 184 C190 189 197 188 204 180'),
+          arm('arm-r', 'M192 180 C202 175 212 168 220 164'),
+          paw('paw-l', 205, 180, 9, 7, -22),
+          paw('paw-r', 221, 163, 9, 7, -22),
+        );
+      } else if (pose === 'approval') {
+        fore.push(
+          arm('arm-l', 'M184 186 C187 196 192 200 198 201'),
+          arm('arm-r', 'M191 184 C196 194 201 199 207 201'),
+          paw('paw-l', 197, 202, 8.6, 6.8),
+          paw('paw-r', 208, 202, 8.6, 6.8),
+        );
+      } else if (pose === 'paused') {
+        fore.push(
+          arm('arm-l', 'M184 186 C187 196 191 201 196 202'),
+          arm('arm-r', 'M191 185 C196 195 201 200 207 202'),
+          paw('paw-l', 195, 203, 8.8, 6.8),
+          paw('paw-r', 207, 203, 8.8, 6.8),
+        );
+      } else if (pose === 'success') {
+        fore.push(
+          arm('arm-l', 'M184 188 C187 197 192 201 198 203'),
+          arm('arm-r', 'M188 182 C197 172 206 160 214 149'),
+          paw('paw-l', 198, 203, 8.8, 7),
+          paw('paw-r', 217, 146, 9, 7.4, -28),
+        );
+      } else if (pose === 'alert') {
+        fore.push(
+          arm('arm-l', 'M183 185 C187 195 193 200 199 202'),
+          arm('arm-r', 'M190 183 C198 192 206 198 215 201'),
+          paw('paw-l', 199, 202, 9, 7.2),
+          paw('paw-r', 216, 201, 9, 7.2),
+        );
+      } else {
+        // idle / retry / cancelled：前爪收在桌沿，呈趴睡/休息姿态。
+        fore.push(
+          paw('paw-l', 187, 203, 8.4, 5.6),
+          paw('paw-r', 201, 203, 8.4, 5.6),
+        );
+      }
+
+      // —— 漂浮状态图形：不同状态一眼可辨，纯装饰（aria-hidden 已在 svg 上） ——
+      const fx: ReactElement[] = [];
+      const zzz = (key: string, x: number, y: number, scale: number, className: string): ReactElement =>
+        h('g', { key, transform: `translate(${x} ${y}) scale(${scale})` },
+          h('path', { d: 'M0 0 H10 L0 10 H10', fill: 'none', stroke: '#8ea2c4', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', className }));
+      if (pose === 'idle') {
+        fx.push(
+          zzz('z1', 214, 96, 0.7, 'dsh-workflow-cat-zzz'),
+          zzz('z2', 226, 82, 0.95, 'dsh-workflow-cat-zzz dsh-workflow-cat-zzz--2'),
+          zzz('z3', 240, 66, 1.2, 'dsh-workflow-cat-zzz dsh-workflow-cat-zzz--3'),
+        );
+      } else if (pose === 'retry') {
+        fx.push(
+          zzz('z1', 214, 96, 0.62, 'dsh-workflow-cat-zzz'),
+          zzz('z2', 226, 84, 0.86, 'dsh-workflow-cat-zzz dsh-workflow-cat-zzz--2'),
+          h('g', { key: 'retry-bubble' },
+            h('circle', { cx: 226, cy: 70, r: 17, fill: '#fffdf8', stroke: '#d97706', strokeWidth: 2.2 }),
+            h('g', { className: 'dsh-workflow-cat-retry dsh-workflow-cat-retry--bubble' },
+              h('circle', { cx: 226, cy: 70, r: 9, fill: 'none', stroke: '#d97706', strokeWidth: 2.2, strokeLinecap: 'round', strokeDasharray: '42 15' }),
+              h('path', { d: 'M232 60 L237 66 L230 68 Z', fill: '#d97706' }),
+            ),
+          ),
+        );
+      } else if (pose === 'approval') {
+        fx.push(
+          h('g', { key: 'approval-bubble' },
+            h('circle', { cx: 225, cy: 70, r: 22, fill: '#fbbf24', opacity: 0.22, className: 'dsh-workflow-cat-pulse-ring' }),
+            h('circle', { cx: 225, cy: 70, r: 17, fill: '#fffdf8', stroke: '#f59e0b', strokeWidth: 2.2 }),
+            h('circle', { cx: 225, cy: 70, r: 9, fill: 'none', stroke: '#f59e0b', strokeWidth: 2 }),
+            h('path', { d: 'M225 64 V70 L229.5 72.6', fill: 'none', stroke: '#d97706', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          ),
+          h('circle', { key: 'trail1', cx: 202, cy: 102, r: 2.2, fill: '#fbbf24' }),
+          h('circle', { key: 'trail2', cx: 209, cy: 94, r: 3, fill: '#fbbf24' }),
+        );
+      } else if (pose === 'paused') {
+        fx.push(
+          h('g', { key: 'pause-bubble' },
+            h('circle', { cx: 226, cy: 72, r: 17, fill: '#f8fafc', stroke: '#94a3b8', strokeWidth: 2.2 }),
+            h('rect', { x: 219.5, y: 65, width: 4.5, height: 14, rx: 2, fill: '#64748b' }),
+            h('rect', { x: 228, y: 65, width: 4.5, height: 14, rx: 2, fill: '#64748b' }),
+          ),
+        );
+      } else if (pose === 'cancelled') {
+        fx.push(
+          h('g', { key: 'cancelled-bubble' },
+            h('circle', { cx: 226, cy: 72, r: 17, fill: '#f1f5f9', stroke: '#94a3b8', strokeWidth: 2.2 }),
+            h('rect', { x: 219.5, y: 65.5, width: 13, height: 13, rx: 3, fill: 'none', stroke: '#64748b', strokeWidth: 2.4 }),
+          ),
+        );
+      } else if (pose === 'success') {
+        const star = (key: string, x: number, y: number, scale: number, color: string, className: string): ReactElement =>
+          h('g', { key, transform: `translate(${x} ${y}) scale(${scale})` },
+            h('path', { d: 'M0 -7 L2 -2 L7 0 L2 2 L0 7 L-2 2 L-7 0 L-2 -2 Z', fill: color, className }));
+        fx.push(
+          star('sp1', 226, 70, 1.15, '#fbbf24', 'dsh-workflow-cat-spark'),
+          star('sp2', 112, 80, 0.82, '#34d399', 'dsh-workflow-cat-spark dsh-workflow-cat-spark--2'),
+          star('sp3', 244, 116, 0.7, '#f472b6', 'dsh-workflow-cat-spark dsh-workflow-cat-spark--3'),
+          star('sp4', 126, 148, 0.62, '#fbbf24', 'dsh-workflow-cat-spark dsh-workflow-cat-spark--4'),
+          h('circle', { key: 'cf1', cx: 206, cy: 92, r: 2.4, fill: '#34d399', opacity: 0.8 }),
+          h('circle', { key: 'cf2', cx: 238, cy: 96, r: 2, fill: '#f472b6', opacity: 0.75 }),
+        );
+      } else if (pose === 'alert') {
+        fx.push(
+          h('g', { key: 'alert-bubble', className: 'dsh-workflow-cat-alert' },
+            h('circle', { cx: 226, cy: 70, r: 18, fill: '#fee2e2', stroke: '#ef4444', strokeWidth: 2.2 }),
+            h('rect', { x: 223.7, y: 59, width: 4.6, height: 14.5, rx: 2.3, fill: '#ef4444' }),
+            h('circle', { cx: 226, cy: 79.2, r: 2.7, fill: '#ef4444' }),
+          ),
+          h('g', { key: 'alert-lines', fill: 'none', stroke: '#ef4444', strokeWidth: 2.2, strokeLinecap: 'round', opacity: 0.7 },
+            h('path', { d: 'M127 118 L117 112' }),
+            h('path', { d: 'M131 108 L124 100' }),
+            h('path', { d: 'M204 114 L212 107' }),
+          ),
+        );
+      }
+
+      return h('svg', {
+        className: 'dsh-workflow-cat-scene-svg', viewBox: '0 0 400 300', 'aria-hidden': 'true',
+        focusable: 'false', preserveAspectRatio: 'xMidYMid slice',
+      },
+        h('defs', null,
+          h('linearGradient', { id: wallId, x1: '0', y1: '0', x2: '0', y2: '1' },
+            h('stop', { offset: '0%', stopColor: '#fff8ea' }), h('stop', { offset: '100%', stopColor: '#f3e5cf' })),
+          h('linearGradient', { id: screenId, x1: '0', y1: '0', x2: '1', y2: '1' },
+            h('stop', { offset: '0%', stopColor: palette.screenA }), h('stop', { offset: '100%', stopColor: palette.screenB })),
+          h('linearGradient', { id: deskId, x1: '0', y1: '0', x2: '0', y2: '1' },
+            h('stop', { offset: '0%', stopColor: '#fffefb' }), h('stop', { offset: '100%', stopColor: '#f1e9dc' })),
+          h('radialGradient', { id: glowId, cx: '50%', cy: '55%', r: '55%' },
+            h('stop', { offset: '0%', stopColor: palette.glow, stopOpacity: 0.95 }),
+            h('stop', { offset: '100%', stopColor: palette.glow, stopOpacity: 0 })),
+          h('clipPath', { id: screenClipId }, h('rect', { x: 256, y: 100, width: 82, height: 84, rx: 7 })),
+        ),
+        // 墙面、暖光、挂钟与地毯
+        h('g', { key: 'room' },
+          h('rect', { x: 0, y: 0, width: 400, height: 300, fill: `url(#${wallId})` }),
+          h('circle', { cx: 160, cy: 150, r: 124, fill: `url(#${glowId})` }),
+          h('circle', { cx: 36, cy: 142, r: 2.2, fill: '#d7c4a6', opacity: 0.5 }),
+          h('circle', { cx: 362, cy: 154, r: 2, fill: '#d7c4a6', opacity: 0.45 }),
+          h('circle', { cx: 346, cy: 62, r: 1.8, fill: '#d7c4a6', opacity: 0.45 }),
+          h('circle', { cx: 78, cy: 72, r: 1.7, fill: '#d7c4a6', opacity: 0.4 }),
+          h('rect', { x: 0, y: 254, width: 400, height: 46, fill: '#ecdcc4' }),
+          h('ellipse', { cx: 178, cy: 273, rx: 128, ry: 23, fill: '#f5e8d4', stroke: '#e8d7bd', strokeWidth: 1.4 }),
+          h('ellipse', { cx: 178, cy: 273, rx: 100, ry: 16, fill: 'none', stroke: '#e3d1b4', strokeWidth: 1.2, strokeDasharray: '4 5' }),
+          h('circle', { cx: 52, cy: 47, r: 17, fill: '#fffaf1', stroke: '#d9c9b0', strokeWidth: 2 }),
+          h('circle', { cx: 52, cy: 47, r: 13.5, fill: 'none', stroke: '#efe3d0', strokeWidth: 1 }),
+          h('path', { d: 'M52 38 V47 L58 50.6', fill: 'none', stroke: '#7d6c55', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          h('circle', { cx: 52, cy: 47, r: 2, fill: '#7d6c55' }),
+        ),
+        // 白椅靠背（在猫身后）
+        h('g', { key: 'chair' },
+          h('rect', { x: 108, y: 92, width: 110, height: 124, rx: 32, fill: '#fffefb', stroke: '#dfd5c5', strokeWidth: 2 }),
+          h('rect', { x: 118, y: 103, width: 90, height: 102, rx: 24, fill: '#f7f4ee', stroke: '#ebe3d6', strokeWidth: 1.3 }),
+          h('path', { d: 'M132 118 C144 110 188 110 200 118', fill: 'none', stroke: '#ffffff', strokeWidth: 4, strokeLinecap: 'round', opacity: 0.8 }),
+          h('rect', { x: 104, y: 192, width: 118, height: 20, rx: 10, fill: '#fffefb', stroke: '#dfd5c5', strokeWidth: 2 }),
+        ),
+        // 猫尾、身体与头
+        h('g', { key: 'tail', className: pose === 'success' ? 'dsh-workflow-cat-tail dsh-workflow-cat-tail--happy' : 'dsh-workflow-cat-tail' },
+          h('path', { d: tailPaths[pose], fill: 'none', stroke: '#22212a', strokeWidth: 11, strokeLinecap: 'round' }),
+        ),
+        h('g', { key: 'body' },
+          h('path', { d: 'M143 207 C136 184 142 160 165 160 C188 160 196 183 190 207 Z', fill: '#22212a' }),
+          h('path', { d: 'M158 170 C152 181 154 193 163 198 C173 193 177 180 171 170 Z', fill: '#2e2d38', opacity: 0.65 }),
+        ),
+        headGroup,
+        // 办公桌
+        h('g', { key: 'desk' },
+          h('rect', { x: 94, y: 218, width: 10, height: 64, rx: 4, fill: '#f3eee5', stroke: '#dcd3c4', strokeWidth: 1.5 }),
+          h('rect', { x: 322, y: 218, width: 10, height: 64, rx: 4, fill: '#f3eee5', stroke: '#dcd3c4', strokeWidth: 1.5 }),
+          h('rect', { x: 74, y: 204, width: 272, height: 20, rx: 8, fill: `url(#${deskId})`, stroke: '#ded4c4', strokeWidth: 1.8 }),
+          h('path', { d: 'M84 208 H336', fill: 'none', stroke: '#ffffff', strokeWidth: 2, strokeLinecap: 'round', opacity: 0.8 }),
+          h('rect', { x: 82, y: 222, width: 256, height: 6, rx: 3, fill: '#d7c9b4', opacity: 0.42 }),
+        ),
+        // 椅柱与脚轮（在桌面下方，保持可见）
+        h('g', { key: 'chair-base' },
+          h('rect', { x: 154, y: 218, width: 10, height: 38, fill: '#e9e3d9' }),
+          h('rect', { x: 126, y: 253, width: 68, height: 9, rx: 4.5, fill: '#f8f5ef', stroke: '#d9d1c4', strokeWidth: 1.5 }),
+          h('circle', { cx: 132, cy: 266, r: 4.5, fill: '#615b68' }),
+          h('circle', { cx: 160, cy: 268, r: 4.5, fill: '#615b68' }),
+          h('circle', { cx: 188, cy: 266, r: 4.5, fill: '#615b68' }),
+        ),
+        // 显示器
+        h('g', { key: 'monitor' },
+          h('ellipse', { cx: 297, cy: 207, rx: 58, ry: 7, fill: palette.accent, opacity: 0.16 }),
+          h('rect', { x: 288, y: 184, width: 18, height: 16, fill: '#e6ebf3' }),
+          h('rect', { x: 270, y: 197, width: 54, height: 7, rx: 3.5, fill: '#f2f5fa', stroke: '#d4dbe6', strokeWidth: 1 }),
+          h('rect', { x: 250, y: 94, width: 94, height: 98, rx: 11, fill: '#233048', stroke: '#182136', strokeWidth: 2 }),
+          h('rect', { x: 256, y: 100, width: 82, height: 84, rx: 7, fill: `url(#${screenId})` }),
+          h('g', { key: 'screen-content', clipPath: `url(#${screenClipId})` }, screen),
+          h('path', { key: 'glare', d: 'M258 101 L282 101 L266 183 L256 183 Z', fill: '#ffffff', opacity: 0.06 }),
+          h('circle', { key: 'led', cx: 333, cy: 187, r: 1.7, fill: '#9fe3b6' }),
+        ),
+        // 键盘（白色，猫爪搭在上方）
+        h('g', { key: 'keyboard' },
+          h('rect', { x: 184, y: 204, width: 82, height: 14, rx: 4, fill: '#fffdf9', stroke: '#d9d0c0', strokeWidth: 1.3 }),
+          ...Array.from({ length: 9 }, (_, index) => h('rect', { key: `k1-${index}`, x: 188 + index * 8.4, y: 207, width: 5.4, height: 3, rx: 1.2, fill: '#e9e2d7' })),
+          ...Array.from({ length: 8 }, (_, index) => h('rect', { key: `k2-${index}`, x: 192 + index * 8.4, y: 212, width: 5.4, height: 2.8, rx: 1.2, fill: '#e9e2d7' })),
+        ),
+        // 绿植与咖啡杯
+        h('g', { key: 'plant' },
+          h('ellipse', { cx: 100, cy: 204, rx: 17, ry: 4, fill: '#7a5b3a', opacity: 0.14 }),
+          h('path', { d: 'M92 184 C86 174 84 164 90 156 C97 162 100 172 100 184 Z', fill: '#6aa97c' }),
+          h('path', { d: 'M101 184 C100 170 104 158 113 152 C116 162 113 176 107 185 Z', fill: '#4f9370' }),
+          h('path', { d: 'M98 185 C90 180 80 177 74 180 C80 188 90 190 98 188 Z', fill: '#7fbb8f' }),
+          h('path', { d: 'M94 185 H112 L108 204 H98 Z', fill: '#e6a07d', stroke: '#c98563', strokeWidth: 1.3 }),
+          h('rect', { x: 91, y: 181, width: 24, height: 6, rx: 3, fill: '#f0b38f', stroke: '#c98563', strokeWidth: 1.2 }),
+        ),
+        h('g', { key: 'mug' },
+          h('path', { d: 'M139 191 C146 191 146 201 139 201', fill: 'none', stroke: '#cfc3b0', strokeWidth: 2.4 }),
+          h('rect', { x: 119, y: 188, width: 21, height: 16, rx: 4, fill: '#fffdf9', stroke: '#d4c9b8', strokeWidth: 1.5 }),
+          h('ellipse', { cx: 129.5, cy: 189, rx: 9, ry: 3, fill: '#8a5a3e' }),
+          h('path', { d: 'M126 184 C122 179 130 176 126 170', fill: 'none', stroke: '#cbbba7', strokeWidth: 1.7, strokeLinecap: 'round', className: 'dsh-workflow-cat-steam' }),
+          h('path', { d: 'M133 184 C129 179 137 176 133 170', fill: 'none', stroke: '#cbbba7', strokeWidth: 1.7, strokeLinecap: 'round', className: 'dsh-workflow-cat-steam dsh-workflow-cat-steam--2' }),
+        ),
+        // 前爪/持物与漂浮状态图形
+        h('g', { key: 'foreground' }, fore),
+        h('g', { key: 'fx' }, fx),
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 画布节点组件：锚点、猫工位节点、运行控制条与背景
+    // -------------------------------------------------------------------------
+    /** 工作流锚点节点（DefinitionAnchor）props：不承载会话，点击打开定义详情页。 */
+    interface DefinitionAnchorProps {
+      item: WorkflowDefinitionItem;
+      definition: WorkflowDefinition;
+      t: Translate;
+      onOpen: () => void;
+    }
+
+    /**
+     * 工作流锚点节点：位于阶段节点左侧/起点，展示工作流名称、id/version、校验/信任徽章、
+     * 输入数量、阶段数量与说明；点击（或 Enter/Space）打开定义详情页。
+     * 视觉使用宿主主题 token（玻璃质感 + 品牌渐变），与浅色猫工位卡形成层次对比。
+     * 锚点为固定节点（不参与拖拽），位置由 CanvasStage 按 CANVAS_ANCHOR_POINT 固定。
+     * 内部装饰 SVG（节点连线图案）aria-hidden；按钮可读名称由 aria-label 提供。
+     */
+    function DefinitionAnchor(props: DefinitionAnchorProps): ReactElement {
+      const { item, definition, t, onOpen } = props;
+      const inputCount = Object.keys(definition.inputs || {}).length;
+      const stageCount = definition.stages.length;
+      const name = definition.name || item.id;
+      const aria = `${t('anchorEyebrow')}: ${name} — ${t('openWorkflowDetails')}`;
+      return h('div', {
+        className: 'dsh-workflow-anchor', role: 'button', tabIndex: 0,
+        onClick: onOpen,
+        onPointerDown: (event) => event.stopPropagation(),
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            event.preventDefault();
+            onOpen();
+          }
+        },
+        'aria-label': aria,
+        'data-anchor': item.id,
+      },
+        h('svg', { className: 'dsh-workflow-anchor-motif', viewBox: '0 0 140 120', 'aria-hidden': 'true' },
+          h('path', { d: 'M26 88 C48 88 52 46 76 40 C98 35 104 68 124 68', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeDasharray: '5 6', strokeLinecap: 'round' }),
+          h('rect', { x: 10, y: 74, width: 28, height: 22, rx: 8, fill: 'currentColor', opacity: 0.32 }),
+          h('circle', { cx: 24, cy: 85, r: 4, fill: 'currentColor', opacity: 0.85 }),
+          h('rect', { x: 63, y: 27, width: 28, height: 24, rx: 9, fill: 'currentColor', opacity: 0.5 }),
+          h('circle', { cx: 77, cy: 39, r: 4.5, fill: 'currentColor', opacity: 0.95 }),
+          h('rect', { x: 112, y: 56, width: 22, height: 22, rx: 8, fill: 'currentColor', opacity: 0.34 }),
+          h('circle', { cx: 123, cy: 67, r: 3.6, fill: 'currentColor', opacity: 0.85 }),
+        ),
+        h('div', { className: 'dsh-workflow-anchor-eyebrow' },
+          h('span', { className: 'dsh-workflow-anchor-eyebrow-icon' }, h(Glyph, { name: 'workflow', size: 14 })),
+          h('span', null, t('anchorEyebrow')),
+        ),
+        h('h2', { className: 'dsh-workflow-anchor-title' }, name),
+        h('div', { className: 'dsh-workflow-anchor-sub' }, `${item.id} · ${t('version')} ${definition.version}`),
+        h('div', { className: 'dsh-workflow-anchor-badges' },
+          h(Badge, { tone: item.ok ? 'success' : 'danger', label: item.ok ? t('valid') : t('invalid'), t }),
+          item.ok ? h(Badge, { tone: item.trusted ? 'success' : 'warn', label: item.trusted ? t('trusted') : t('untrusted'), t }) : null,
+        ),
+        definition.description
+          ? h('p', { className: 'dsh-workflow-anchor-desc' }, definition.description)
+          : null,
+        h('div', { className: 'dsh-workflow-anchor-stats' },
+          h('div', { className: 'dsh-workflow-anchor-stat' },
+            h('strong', null, String(stageCount)),
+            h('span', null, t('stages')),
+          ),
+          h('div', { className: 'dsh-workflow-anchor-stat' },
+            h('strong', null, String(inputCount)),
+            h('span', null, t('inputs')),
+          ),
+        ),
+        h('div', { className: 'dsh-workflow-anchor-foot' },
+          h('span', null, item.trusted ? t('anchorTrustedCta') : t('anchorCta')),
+          h('span', { 'aria-hidden': 'true' }, '→'),
+        ),
+      );
+    }
+
+    /**
+     * 画布氛围背景：主题渐变 + 点阵（::before）+ 暗角（::after）+ 少量柔光光斑/环线。
+     * 纯装饰、pointer-events: none，空态/错误态和加载态下同样渲染，保证画布始终有氛围。
+     */
+    function CanvasBackdrop(): ReactElement {
+      return h('div', { className: 'dsh-workflow-canvas-backdrop', 'aria-hidden': 'true' },
+        h('div', { className: 'dsh-workflow-backdrop-blob', 'data-glow': 'brand' }),
+        h('div', { className: 'dsh-workflow-backdrop-blob', 'data-glow': 'mint' }),
+        h('div', { className: 'dsh-workflow-backdrop-blob', 'data-glow': 'amber' }),
+        h('div', { className: 'dsh-workflow-backdrop-ring', 'data-ring': 'a' }),
+        h('div', { className: 'dsh-workflow-backdrop-ring', 'data-ring': 'b' }),
+      );
+    }
+
+    /** SessionPod（阶段节点卡）props：视觉状态全部由上层派生后传入，组件本身无状态。 */
+    interface SessionPodProps {
+      stage: WorkflowStageDefinition;
+      stageIndex: number;
+      state: StageNodeState;
+      sessionTitle: string;
+      sessionId: string | null;
+      gateLabel: string;
+      gateKind: 'gate' | 'gate-passed' | 'gate-failed';
+      attempts: number;
+      definitionId: string;
+      t: Translate;
+      dragging: boolean;
+      onOpen: () => void;
+      onPointerDown: (event: PointerEvent) => void;
+    }
+
+    /**
+     * 阶段节点卡（SessionPod）：上半部是猫工位场景（CatWorkstation），下半部是铭牌。
+     * 铭牌依次展示：两位索引 + 阶段名 + 状态徽章；会话标题 `<工作流名>_<阶段名>`；
+     * 角色（如有）、门禁进度（通过/总数或自动/人工数量）、尝试次数；会话短 id（title 提供
+     * 完整 id）或无会话提示（待运行/尚未创建会话）。失败/等待人工状态由上层用 flag 标签
+     * 与描边强调（flagKey → 本地化文案）。
+     * 交互语义：根元素 role="button" + tabIndex=0；Enter/Space 打开详情；点击由 onClick
+     * 触发（拖拽后的 click 由 CanvasStage 的 suppressClickUntilRef 时间窗抑制）；指针按下交给上层
+     * 开始节点拖拽（超过阈值才移动，未超过则仍视为点击）。文本不可选中以避免拖拽误选。
+     */
+    function SessionPod(props: SessionPodProps): ReactElement {
+      const { stage, stageIndex, state, sessionTitle, sessionId, gateLabel, gateKind, attempts, definitionId, t, dragging, onOpen, onPointerDown } = props;
+      const flagText = state.flagKey ? t(state.flagKey) : null;
+      const aria = t('nodeAria', { name: stage.name, status: t(state.statusKey), session: sessionTitle });
+      const attemptsLabel = t('attemptsWithMax', { attempts, max: stage.maxAttempts });
+      const uid = `${definitionId}-${stage.id}`;
+      return h('div', {
+        className: 'dsh-workflow-pod', role: 'button', tabIndex: 0,
+        'data-tone': state.tone, 'data-pose': state.pose,
+        'data-dragging': dragging ? 'true' : 'false',
+        'data-stage-id': stage.id,
+        'aria-label': aria,
+        title: t('nodeTitle'),
+        onClick: onOpen,
+        onPointerDown,
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            event.preventDefault();
+            onOpen();
+          }
+        },
+      },
+        h('div', { className: 'dsh-workflow-pod-scene' },
+          h(CatWorkstation, { pose: state.pose, uid }),
+          flagText ? h('span', { className: 'dsh-workflow-pod-flag', 'data-tone': state.tone === 'danger' ? 'danger' : 'warn' },
+            h('span', { className: 'dsh-workflow-pod-flag-dot', 'aria-hidden': 'true' }),
+            flagText,
+          ) : null,
+          state.current ? h('span', { className: 'dsh-workflow-pod-current' }, t('current')) : null,
+        ),
+        h('div', { className: 'dsh-workflow-pod-plate' },
+          h('div', { className: 'dsh-workflow-plate-top' },
+            h('span', { className: 'dsh-workflow-plate-index', 'aria-hidden': 'true' }, stageOrdinal(stageIndex)),
+            h('span', { className: 'dsh-workflow-plate-name', title: stage.name }, stage.name),
+            h('span', { className: 'dsh-workflow-pod-badge', 'data-tone': state.tone }, t(state.statusKey)),
+          ),
+          h('div', { className: 'dsh-workflow-plate-session' },
+            h('span', { className: 'dsh-workflow-plate-session-icon' }, h(Glyph, { name: 'session', size: 12 })),
+            h('span', { className: 'dsh-workflow-plate-session-label' }, t('session')),
+            h('span', { className: 'dsh-workflow-plate-session-title', title: sessionTitle }, sessionTitle),
+          ),
+          h('div', { className: 'dsh-workflow-plate-tags' },
+            stage.role ? h('span', { className: 'dsh-workflow-plate-tag', 'data-kind': 'role', title: `${t('roleLabel')}: ${stage.role}` }, `${t('roleLabel')} ${stage.role}`) : null,
+            h('span', { className: 'dsh-workflow-plate-tag', 'data-kind': gateKind, title: gateLabel }, gateLabel),
+            h('span', { className: 'dsh-workflow-plate-tag', title: attemptsLabel }, attemptsLabel),
+          ),
+          h('div', { className: 'dsh-workflow-plate-foot' },
+            h('span', { className: 'dsh-workflow-plate-foot-icon' }, h(Glyph, { name: sessionId ? 'session' : 'paw', size: 12 })),
+            sessionId
+              ? h('span', { className: 'dsh-workflow-plate-foot-mono', title: sessionId }, `${t('session')} ${shortId(sessionId, 10)}`)
+              : h('span', { title: t('noSession') }, t('noSession')),
+          ),
+        ),
+      );
+    }
+
+    /** RunDock 左下运行控制条 props：状态/短 runId/revision 来自详情或摘要，操作按 actions。 */
+    interface RunDockProps {
+      runId: string;
+      status: string;
+      revision: number | null;
+      actions: WorkflowRunActions | null;
+      loading: boolean;
+      busy: boolean;
+      t: Translate;
+      onAction: (method: RunActionMethod) => void | Promise<void>;
+      onAskCancel: () => void;
+    }
+
+    /**
+     * 画布左下角运行控制条（RunDock）：
+     * - 显示状态点 + 状态徽章、短 runId（title 完整 id）、当前 revision（有则显示）；
+     * - 暂停/恢复/取消按钮严格依据 activeRunDetail.actions 显隐；取消额外要求运行状态
+     *   不是 succeeded/cancelled（避免终结状态误显示），点击只打开 CancelModal（二次确认）；
+     * - 详情尚未到达时仍可展示摘要状态与加载提示，但操作按钮隐藏（无 actions 不猜状态）；
+     * - 所有按钮 busy 时禁用；运行命令仍由 Workbench.runAction 统一携带 expectedRevision
+     *   与新的 commandId 并处理冲突。组件内不发 RPC。
+     */
+    function RunDock(props: RunDockProps): ReactElement {
+      const { runId, status, revision, actions, loading, busy, t, onAction, onAskCancel } = props;
+      const canCancel = Boolean(actions && actions.cancel && !['succeeded', 'cancelled'].includes(status));
+      const actionButton = (method: RunActionMethod, icon: string, label: string, primary: boolean, danger: boolean): ReactElement =>
+        h('button', {
+          type: 'button',
+          className: `dsh-workflow-btn dsh-workflow-btn--small${primary ? ' dsh-workflow-btn--primary' : ''}${danger ? ' dsh-workflow-btn--danger' : ''}`,
+          disabled: busy,
+          onClick: () => onAction(method),
+        }, h(Glyph, { name: icon, size: 14 }), label);
+      return h('div', { className: 'dsh-workflow-rundock', role: 'group', 'aria-label': t('runDockAria') },
+        h('span', { className: 'dsh-workflow-rundock-tone', 'data-tone': statusTone(status), 'aria-hidden': 'true' }),
+        h('div', { className: 'dsh-workflow-rundock-meta' },
+          h('div', { className: 'dsh-workflow-rundock-line' },
+            h(Badge, { status, t }),
+            h('span', { className: 'dsh-workflow-rundock-id', title: runId }, `#${shortId(runId, 11)}`),
+            revision !== null ? h('span', { className: 'dsh-workflow-rundock-rev' }, `${t('revision')} ${revision}`) : null,
+          ),
+          loading ? h('div', { className: 'dsh-workflow-rundock-loading' }, t('runDockLoading')) : null,
+        ),
+        actions ? h('div', { className: 'dsh-workflow-rundock-actions' },
+          actions.pause ? actionButton('runs.pause', 'pause', t('pause'), false, false) : null,
+          actions.resume ? actionButton('runs.resume', 'play', t('resume'), true, false) : null,
+          canCancel ? h('button', {
+            type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--small dsh-workflow-btn--danger',
+            disabled: busy, onClick: onAskCancel,
+          }, h(Glyph, { name: 'stop', size: 14 }), t('cancel')) : null,
+        ) : null,
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // CanvasStage：无限画布舞台（平移/缩放/节点拖拽/fit/持久化）
+    // -------------------------------------------------------------------------
+    /** 一次拖拽会话的状态（只存 ref，不触发渲染）；pan 与 node 共用。 */
+    interface CanvasDragState {
+      kind: 'pan' | 'node';
+      pointerId: number;
+      startClientX: number;
+      startClientY: number;
+      startViewX: number;
+      startViewY: number;
+      startScale: number;
+      moved: boolean;
+      stageId?: string;
+      startNodeX?: number;
+      startNodeY?: number;
+      lastX?: number;
+      lastY?: number;
+    }
+
+    /** CanvasStage props：由 Workbench 用 key={workspaceId|definitionId} 挂载以隔离画布状态。 */
+    interface CanvasStageProps {
+      workspaceId: string;
+      definitionId: string;
+      definition: WorkflowDefinition;
+      item: WorkflowDefinitionItem;
+      run: WorkflowRun | null;
+      isHidden: boolean;
+      showRunDock: boolean;
+      t: Translate;
+      onOpenDefinition: () => void;
+      onOpenStage: (stageId: string) => void;
+    }
+
+    /**
+     * 无限画布舞台。
+     * 挂载与生命周期：
+     * - 上层用 `key={`${workspaceId}|${definitionId}`}` 挂载，切工作区/定义时整个组件重建，
+     *   初始 state 同步读取当前 workspace+definition 的 localStorage 视图与节点位置；首次进入
+     *   或没有保存视图时在 effect 中测量 viewport 并自动 fit；有保存视图时直接恢复。
+     * - 打开详情页时 CanvasStage 不卸载，仅由上层设置 isHidden（visibility: hidden），
+     *   因此返回画布时 view/positions 原样保留；隐藏期间仍可测量尺寸，避免重挂载后 fit 尺寸为 0。
+     * - 卸载时清理 ResizeObserver、窗口监听、滚轮定时器并落盘最终视图；位置在拖拽结束时落盘。
+     * 交互：
+     * - 画布空白处 pointerdown（按钮 0）开始平移；移动超过 CANVAS_DRAG_THRESHOLD 才算拖拽，
+     *   未超过则视为普通点击（不影响任何状态）；平移/节点拖拽都通过 window pointermove/up 处理。
+     * - 节点 pointerdown 由 SessionPod 回调交给 beginNodeDrag（stopPropagation 防止同时平移）；
+     *   超过阈值后才高亮节点并更新位置，拖拽结束保存位置；拖拽后的 click 通过 suppressClickUntilRef
+     *   抑制（suppressClickUntilRef 时间窗），避免误打开详情；未移动的点击/Enter/Space 仍打开阶段详情。
+     * - 滚轮使用原生 addEventListener('wheel', ..., { passive: false }) 并 preventDefault，
+     *   以指针位置为中心缩放，scale 限制在 [0.35, 2]；Ctrl/Cmd+滚轮（触控板捏合）同样生效。
+     * - +/− 按钮以画布中心缩放；fit 按钮/首次进入/重置后自动 fit；窗口或画布尺寸变化时，
+     *   若当前处于 auto-fit 模式则重新 fit，否则保留用户视图（仅更新提示显隐所需的宽度）。
+     * 持久化与容错：positions/view 通过上方工具函数按 workspace+definition（位置再加 stageId）
+     * 存储；localStorage 不可用时静默降级为内存状态。新阶段出现时由 stageSignature effect 补
+     * 默认位置，auto-fit 模式下同步重新 fit。重置布局会清除位置键并恢复默认水平布局。
+     */
+    function CanvasStage(props: CanvasStageProps): ReactElement {
+      const { workspaceId: ws, definitionId: defId, t } = props;
+      const stages = props.definition.stages;
+      const [initial] = useState<CanvasInitialState>(() => loadCanvasInitial(ws, defId, stages));
+      const [positions, setPositionsState] = useState<CanvasPositions>(initial.positions);
+      const [view, setViewState] = useState<CanvasView>(initial.view || { x: 0, y: 0, scale: 1 });
+      const [ready, setReady] = useState<boolean>(initial.view !== null);
+      const [dragKind, setDragKind] = useState<'pan' | 'node' | null>(null);
+      const [draggingStageId, setDraggingStageId] = useState<string | null>(null);
+      const [viewportWidth, setViewportWidth] = useState<number>(0);
+      const viewportRef = useRef<HTMLDivElement | null>(null);
+      const viewRef = useRef<CanvasView>(view);
+      const positionsRef = useRef<CanvasPositions>(positions);
+      const stagesRef = useRef<WorkflowStageDefinition[]>(stages);
+      const readyRef = useRef<boolean>(ready);
+      const autoFitRef = useRef<boolean>(initial.view === null);
+      const saveViewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+      const dragRef = useRef<CanvasDragState | null>(null);
+      const suppressClickUntilRef = useRef<number>(0);
+      const suppressClickStageRef = useRef<string | null>(null);
+      viewRef.current = view;
+      positionsRef.current = positions;
+      stagesRef.current = stages;
+      readyRef.current = ready;
+
+      /** 立即写入视图并取消任何待写入的滚轮定时器（按钮 fit/reset/zoom 与 pan 结束时用）。 */
+      const persistViewNow = (next: CanvasView): void => {
+        if (saveViewTimerRef.current) {
+          clearTimeout(saveViewTimerRef.current);
+          saveViewTimerRef.current = null;
+        }
+        saveCanvasView(ws, defId, next);
+      };
+
+      /** 计算并应用 fit 视图；persist 为 false 时仅在内存中应用（resize/初始化用）。 */
+      const fitToContent = (persist: boolean): boolean => {
+        const el = viewportRef.current;
+        if (!el) return false;
+        const width = el.clientWidth;
+        const height = el.clientHeight;
+        if (width < 20 || height < 20) return false;
+        const fitted = computeCanvasFit(width, height, stagesRef.current, positionsRef.current);
+        autoFitRef.current = true;
+        viewRef.current = fitted;
+        setViewState(fitted);
+        if (persist) persistViewNow(fitted);
+        return true;
+      };
+
+      /** 以视口中心为锚点缩放（工具条 +/− 按钮）。 */
+      const zoomBy = (factor: number): void => {
+        const el = viewportRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        const current = viewRef.current;
+        const nextScale = clampNumber(current.scale * factor, CANVAS_MIN_SCALE, CANVAS_MAX_SCALE);
+        if (Math.abs(nextScale - current.scale) < 0.0001) return;
+        const next: CanvasView = {
+          scale: nextScale,
+          x: cx - ((cx - current.x) / current.scale) * nextScale,
+          y: cy - ((cy - current.y) / current.scale) * nextScale,
+        };
+        autoFitRef.current = false;
+        viewRef.current = next;
+        setViewState(next);
+        persistViewNow(next);
+      };
+
+      /** 重置布局：恢复阶段默认位置、清除当前定义的位置存储、重新 fit 并落盘视图。 */
+      const resetLayout = (): void => {
+        const defaults = defaultCanvasPositions(stagesRef.current);
+        positionsRef.current = defaults;
+        setPositionsState(defaults);
+        clearCanvasPositions(ws, defId, stagesRef.current);
+        autoFitRef.current = true;
+        fitToContent(true);
+      };
+
+      // —— 挂载/尺寸变化：首次 fit、恢复保存视图、ResizeObserver、卸载落盘 ——
+      useEffect(() => {
+        const el = viewportRef.current;
+        if (!el) return undefined;
+        const measure = (): void => {
+          const rect = el.getBoundingClientRect();
+          setViewportWidth(rect.width);
+          if (rect.width < 20 || rect.height < 20) return;
+          if (!readyRef.current) {
+            const fitted = computeCanvasFit(rect.width, rect.height, stagesRef.current, positionsRef.current);
+            autoFitRef.current = true;
+            viewRef.current = fitted;
+            setViewState(fitted);
+            readyRef.current = true;
+            setReady(true);
+            saveCanvasView(ws, defId, fitted);
+            return;
+          }
+          if (autoFitRef.current) {
+            const fitted = computeCanvasFit(rect.width, rect.height, stagesRef.current, positionsRef.current);
+            viewRef.current = fitted;
+            setViewState(fitted);
+          }
+        };
+        measure();
+        window.addEventListener('resize', measure);
+        let observer: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+          observer = new ResizeObserver(measure);
+          observer.observe(el);
+        }
+        return () => {
+          window.removeEventListener('resize', measure);
+          if (observer) observer.disconnect();
+          if (saveViewTimerRef.current) {
+            clearTimeout(saveViewTimerRef.current);
+            saveViewTimerRef.current = null;
+          }
+          if (readyRef.current) saveCanvasView(ws, defId, viewRef.current);
+        };
+      }, []);
+
+      // —— 原生 wheel：passive: false 才能 preventDefault；以指针位置为中心缩放并防抖落盘 ——
+      useEffect(() => {
+        const el = viewportRef.current;
+        if (!el) return undefined;
+        const onWheel = (event: WheelEvent): void => {
+          const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+          if (!delta) return;
+          event.preventDefault();
+          const rect = el.getBoundingClientRect();
+          const px = event.clientX - rect.left;
+          const py = event.clientY - rect.top;
+          const current = viewRef.current;
+          const unit = event.deltaMode === 1 ? 0.06 : event.deltaMode === 2 ? 0.6 : 0.0015;
+          const nextScale = clampNumber(current.scale * Math.exp(-delta * unit), CANVAS_MIN_SCALE, CANVAS_MAX_SCALE);
+          if (Math.abs(nextScale - current.scale) < 0.0001) return;
+          const next: CanvasView = {
+            scale: nextScale,
+            x: px - ((px - current.x) / current.scale) * nextScale,
+            y: py - ((py - current.y) / current.scale) * nextScale,
+          };
+          autoFitRef.current = false;
+          viewRef.current = next;
+          setViewState(next);
+          if (saveViewTimerRef.current) clearTimeout(saveViewTimerRef.current);
+          saveViewTimerRef.current = setTimeout(() => {
+            saveViewTimerRef.current = null;
+            saveCanvasView(ws, defId, next);
+          }, 160);
+        };
+        el.addEventListener('wheel', onWheel, { passive: false });
+        return () => {
+          el.removeEventListener('wheel', onWheel);
+          if (saveViewTimerRef.current) {
+            clearTimeout(saveViewTimerRef.current);
+            saveViewTimerRef.current = null;
+            saveCanvasView(ws, defId, viewRef.current);
+          }
+        };
+      }, []);
+
+      // —— 新阶段出现补默认位置；auto-fit 模式下重新适配画布 ——
+      const stageSignature = stages.map((stage) => stage.id).join('|');
+      useEffect(() => {
+        const missing = stagesRef.current.filter((stage) => !positionsRef.current[stage.id]);
+        if (missing.length > 0) {
+          const next = { ...positionsRef.current };
+          stagesRef.current.forEach((stage, index) => {
+            if (!next[stage.id]) next[stage.id] = { x: CANVAS_START_X + index * CANVAS_STAGE_STEP, y: 0 };
+          });
+          positionsRef.current = next;
+          setPositionsState(next);
+        }
+        if (autoFitRef.current && readyRef.current) fitToContent(false);
+      }, [stageSignature]);
+
+      // —— 指针拖拽（平移/节点）：window 级 move/up/cancel，阈值 5px，拖拽后抑制 click ——
+      useEffect(() => {
+        const onMove = (event: PointerEvent): void => {
+          const drag = dragRef.current;
+          if (!drag || event.pointerId !== drag.pointerId) return;
+          const dx = event.clientX - drag.startClientX;
+          const dy = event.clientY - drag.startClientY;
+          if (!drag.moved) {
+            if (Math.hypot(dx, dy) < CANVAS_DRAG_THRESHOLD) return;
+            drag.moved = true;
+            if (drag.kind === 'pan') autoFitRef.current = false;
+            if (drag.kind === 'node' && drag.stageId) setDraggingStageId(drag.stageId);
+          }
+          event.preventDefault();
+          if (drag.kind === 'pan') {
+            const next: CanvasView = { x: drag.startViewX + dx, y: drag.startViewY + dy, scale: drag.startScale };
+            viewRef.current = next;
+            setViewState(next);
+          } else if (drag.stageId) {
+            const next: CanvasPoint = {
+              x: (drag.startNodeX || 0) + dx / drag.startScale,
+              y: (drag.startNodeY || 0) + dy / drag.startScale,
+            };
+            drag.lastX = next.x;
+            drag.lastY = next.y;
+            const nextPositions = { ...positionsRef.current, [drag.stageId]: next };
+            positionsRef.current = nextPositions;
+            setPositionsState(nextPositions);
+          }
+        };
+        const finish = (event: PointerEvent): void => {
+          const drag = dragRef.current;
+          if (!drag || event.pointerId !== drag.pointerId) return;
+          dragRef.current = null;
+          setDragKind(null);
+          setDraggingStageId(null);
+          if (drag.kind === 'pan') {
+            if (drag.moved) {
+              autoFitRef.current = false;
+              saveCanvasView(ws, defId, viewRef.current);
+            }
+            return;
+          }
+          if (drag.stageId && drag.moved) {
+            const point: CanvasPoint = {
+              x: drag.lastX !== undefined ? drag.lastX : (drag.startNodeX || 0),
+              y: drag.lastY !== undefined ? drag.lastY : (drag.startNodeY || 0),
+            };
+            saveCanvasPosition(ws, defId, drag.stageId, point);
+            autoFitRef.current = false;
+            // 浏览器会在 pointerup 后同步派发 click；用短时间窗抑制紧随拖拽的误点击（时间窗
+            // 比单次 tick 更稳，不依赖浏览器派发时序），之后正常点击/键盘仍可打开详情。
+            suppressClickStageRef.current = drag.stageId;
+            suppressClickUntilRef.current = Date.now() + 250;
+          }
+        };
+        const cancel = (): void => {
+          const drag = dragRef.current;
+          if (!drag) return;
+          if (drag.kind === 'pan' && drag.moved) {
+            saveCanvasView(ws, defId, viewRef.current);
+          }
+          if (drag.kind === 'node' && drag.stageId && drag.moved) {
+            const point: CanvasPoint = {
+              x: drag.lastX !== undefined ? drag.lastX : (drag.startNodeX || 0),
+              y: drag.lastY !== undefined ? drag.lastY : (drag.startNodeY || 0),
+            };
+            saveCanvasPosition(ws, defId, drag.stageId, point);
+          }
+          dragRef.current = null;
+          setDragKind(null);
+          setDraggingStageId(null);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+        window.addEventListener('blur', cancel);
+        return () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', finish);
+          window.removeEventListener('pointercancel', finish);
+          window.removeEventListener('blur', cancel);
+        };
+      }, []);
+
+      /** 画布空白处按下：左键/主指针开始平移（节点会 stopPropagation，不会到这里）。 */
+      const beginPan = (event: PointerEvent): void => {
+        if (event.button !== 0) return;
+        const current = viewRef.current;
+        dragRef.current = {
+          kind: 'pan', pointerId: event.pointerId,
+          startClientX: event.clientX, startClientY: event.clientY,
+          startViewX: current.x, startViewY: current.y, startScale: current.scale,
+          moved: false,
+        };
+        setDragKind('pan');
+      };
+
+      /** 节点按下：阻止冒泡（避免平移），左键/主指针开始节点拖拽；阈值内仍视为点击。 */
+      const beginNodeDrag = (stageId: string, event: PointerEvent): void => {
+        event.stopPropagation();
+        if (event.button !== 0) return;
+        const point = positionsRef.current[stageId] || { x: CANVAS_START_X, y: 0 };
+        const current = viewRef.current;
+        dragRef.current = {
+          kind: 'node', pointerId: event.pointerId,
+          startClientX: event.clientX, startClientY: event.clientY,
+          startViewX: current.x, startViewY: current.y, startScale: current.scale,
+          stageId, startNodeX: point.x, startNodeY: point.y, moved: false,
+        };
+        setDragKind('node');
+      };
+
+      /** 打开阶段详情；若刚刚完成节点拖拽则忽略紧随其后的 click。 */
+      const openStage = (stageId: string): void => {
+        if (suppressClickStageRef.current === stageId && Date.now() < suppressClickUntilRef.current) return;
+        props.onOpenStage(stageId);
+      };
+
+      // —— 渲染派生：节点状态、门禁进度、默认位置回退与 SVG 连线规划 ——
+      const run = props.run;
+      const runStages = run ? run.stages : null;
+      const definitionName = (run && run.definitionName) || props.definition.name || props.definition.id;
+      const nodeStates: Record<string, StageNodeState> = {};
+      for (const stage of stages) {
+        nodeStates[stage.id] = deriveStageNodeState(stage, run, runStages ? runStages[stage.id] || null : null);
+      }
+      const renderPositions: CanvasPositions = {};
+      stages.forEach((stage, index) => {
+        renderPositions[stage.id] = positions[stage.id] || { x: CANVAS_START_X + index * CANVAS_STAGE_STEP, y: 0 };
+      });
+
+      interface CanvasEdgePlan {
+        key: string;
+        x1: number;
+        y1: number;
+        x2: number;
+        y2: number;
+        bend: number;
+        sign: number;
+        tone: BadgeTone;
+      }
+      const edgePlans: CanvasEdgePlan[] = [];
+      let prevRightX = CANVAS_ANCHOR_POINT.x + CANVAS_ANCHOR_WIDTH + 8;
+      let prevY = CANVAS_ANCHOR_POINT.y + CANVAS_ANCHOR_HEIGHT * 0.5;
+      stages.forEach((stage) => {
+        const point = renderPositions[stage.id];
+        const x2 = point.x - 10;
+        const y2 = point.y + CANVAS_POD_HEIGHT * 0.46;
+        const dx = x2 - prevRightX;
+        const sign = dx >= 0 ? 1 : -1;
+        const bend = Math.max(34, Math.abs(dx) * 0.42);
+        edgePlans.push({ key: stage.id, x1: prevRightX, y1: prevY, x2, y2, bend, sign, tone: nodeStates[stage.id].tone });
+        prevRightX = point.x + CANVAS_POD_WIDTH + 8;
+        prevY = y2;
+      });
+      let edgeMinX = CANVAS_ANCHOR_POINT.x;
+      let edgeMinY = CANVAS_ANCHOR_POINT.y;
+      let edgeMaxX = CANVAS_ANCHOR_POINT.x + CANVAS_ANCHOR_WIDTH;
+      let edgeMaxY = CANVAS_ANCHOR_POINT.y + CANVAS_ANCHOR_HEIGHT;
+      stages.forEach((stage) => {
+        const point = renderPositions[stage.id];
+        edgeMinX = Math.min(edgeMinX, point.x);
+        edgeMinY = Math.min(edgeMinY, point.y);
+        edgeMaxX = Math.max(edgeMaxX, point.x + CANVAS_POD_WIDTH);
+        edgeMaxY = Math.max(edgeMaxY, point.y + CANVAS_POD_HEIGHT);
+      });
+      for (const plan of edgePlans) {
+        const control1X = plan.x1 + plan.bend * plan.sign;
+        const control2X = plan.x2 - plan.bend * plan.sign;
+        edgeMinX = Math.min(edgeMinX, plan.x1, plan.x2 - 12, control1X, control2X);
+        edgeMinY = Math.min(edgeMinY, plan.y1, plan.y2 - 12);
+        edgeMaxX = Math.max(edgeMaxX, plan.x1, plan.x2 + 12, control1X, control2X);
+        edgeMaxY = Math.max(edgeMaxY, plan.y2 + 12);
+      }
+      edgeMinX -= 24;
+      edgeMinY -= 24;
+      edgeMaxX += 24;
+      edgeMaxY += 24;
+      const edgeOffsetX = edgeMinX;
+      const edgeOffsetY = edgeMinY;
+      const edgeWidth = Math.max(1, edgeMaxX - edgeMinX);
+      const edgeHeight = Math.max(1, edgeMaxY - edgeMinY);
+      const edgeChildren: ReactElement[] = [];
+      for (const plan of edgePlans) {
+        const x1 = plan.x1 - edgeOffsetX;
+        const y1 = plan.y1 - edgeOffsetY;
+        const x2 = plan.x2 - edgeOffsetX;
+        const y2 = plan.y2 - edgeOffsetY;
+        const c1x = x1 + plan.bend * plan.sign;
+        const c2x = x2 - plan.bend * plan.sign;
+        edgeChildren.push(
+          h('path', {
+            key: `edge-${plan.key}`, className: 'dsh-workflow-edge', 'data-tone': plan.tone,
+            d: `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`,
+          }),
+          h('path', {
+            key: `arrow-${plan.key}`, className: 'dsh-workflow-edge-arrow', 'data-tone': plan.tone,
+            d: plan.sign > 0
+              ? `M ${x2} ${y2} L ${x2 - 9} ${y2 - 5.5} L ${x2 - 9} ${y2 + 5.5} Z`
+              : `M ${x2} ${y2} L ${x2 + 9} ${y2 - 5.5} L ${x2 + 9} ${y2 + 5.5} Z`,
+          }),
+        );
+      }
+      const edgeSvg = h('svg', {
+        className: 'dsh-workflow-edges', 'aria-hidden': 'true',
+        width: edgeWidth, height: edgeHeight,
+        style: { left: edgeMinX, top: edgeMinY, width: edgeWidth, height: edgeHeight },
+      }, edgeChildren);
+
+      const podNodes: ReactElement[] = stages.map((stage, index) => {
+        const state = nodeStates[stage.id];
+        const runStage = runStages ? runStages[stage.id] || null : null;
+        const progress = stageGateProgress(stage, runStage);
+        const gateKind: 'gate' | 'gate-passed' | 'gate-failed' = progress.failed
+          ? 'gate-failed'
+          : (progress.hasResults && progress.total > 0 && progress.passed === progress.total)
+            ? 'gate-passed'
+            : 'gate';
+        const sessionId = stageSessionId(runStage);
+        const sessionTitle = sessionTitleFor(definitionName, stage.name);
+        const point = renderPositions[stage.id];
+        const dragging = draggingStageId === stage.id;
+        return h('div', {
+          key: stage.id, className: 'dsh-workflow-canvas-node',
+          'data-dragging': dragging ? 'true' : 'false',
+          style: { transform: `translate(${point.x}px, ${point.y}px)` },
+        },
+          h(SessionPod, {
+            stage, stageIndex: index, state, sessionTitle, sessionId,
+            gateLabel: stageGateLabel(t, progress), gateKind,
+            attempts: runStage ? runStage.attempts : 0,
+            definitionId: defId, t, dragging,
+            onOpen: () => openStage(stage.id),
+            onPointerDown: (event: PointerEvent) => beginNodeDrag(stage.id, event),
+          }),
+        );
+      });
+
+      const hintVisible = ready && viewportWidth >= (props.showRunDock ? 1260 : 620);
+      return h('section', {
+        className: 'dsh-workflow-canvas', 'aria-label': t('canvasLabel'),
+        'aria-hidden': props.isHidden ? 'true' : undefined,
+        'data-hidden': props.isHidden ? 'true' : 'false',
+        'data-dragging': dragKind || 'none',
+      },
+        h(CanvasBackdrop, null),
+        h('div', {
+          className: 'dsh-workflow-viewport', ref: viewportRef,
+          onPointerDown: beginPan,
+          'data-panning': dragKind === 'pan' ? 'true' : 'false',
+        },
+          h('div', {
+            className: 'dsh-workflow-world',
+            style: { transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, opacity: ready ? 1 : 0 },
+          },
+            edgeSvg,
+            h('div', {
+              className: 'dsh-workflow-node-anchor',
+              style: { transform: `translate(${CANVAS_ANCHOR_POINT.x}px, ${CANVAS_ANCHOR_POINT.y}px)` },
+            }, h(DefinitionAnchor, { item: props.item, definition: props.definition, t, onOpen: props.onOpenDefinition })),
+            podNodes,
+          ),
+        ),
+        h('div', { className: 'dsh-workflow-canvas-tools', role: 'group', 'aria-label': t('canvasToolsAria') },
+          h('span', { className: 'dsh-workflow-zoom-label', title: `${t('zoomIn')} / ${t('zoomOut')}` }, `${Math.round(view.scale * 100)}%`),
+          h('button', {
+            type: 'button', className: 'dsh-workflow-tool-btn', title: t('zoomIn'), 'aria-label': t('zoomIn'),
+            disabled: !ready, onClick: () => zoomBy(1.18),
+          }, h(Glyph, { name: 'zoom-in', size: 17 })),
+          h('button', {
+            type: 'button', className: 'dsh-workflow-tool-btn', title: t('zoomOut'), 'aria-label': t('zoomOut'),
+            disabled: !ready, onClick: () => zoomBy(1 / 1.18),
+          }, h(Glyph, { name: 'zoom-out', size: 17 })),
+          h('span', { className: 'dsh-workflow-tool-divider', 'aria-hidden': 'true' }),
+          h('button', {
+            type: 'button', className: 'dsh-workflow-tool-btn', title: t('fitView'), 'aria-label': t('fitView'),
+            disabled: !ready, onClick: () => fitToContent(true),
+          }, h(Glyph, { name: 'fit', size: 17 })),
+          h('button', {
+            type: 'button', className: 'dsh-workflow-tool-btn', title: t('resetLayoutTitle'), 'aria-label': t('resetLayout'),
+            disabled: !ready, onClick: resetLayout,
+          }, h(Glyph, { name: 'layout', size: 17 })),
+        ),
+        hintVisible ? h('div', { className: 'dsh-workflow-canvas-hint', 'aria-hidden': 'true' },
+          t('canvasHintPan'), h('span', { className: 'dsh-workflow-canvas-hint-dot' }),
+          t('canvasHintZoom'), h('span', { className: 'dsh-workflow-canvas-hint-dot' }),
+          t('canvasHintDrag'), h('span', { className: 'dsh-workflow-canvas-hint-dot' }),
+          t('canvasHintClick'),
+        ) : null,
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 详情页组件：阶段摘要卡、只读阶段参数视图、画布状态卡片
+    // -------------------------------------------------------------------------
+    /** 阶段详情摘要卡 props（有运行时在 RunPanel 上方展示会话与阶段参数快照）。 */
+    interface StageSummaryCardProps {
+      stage: WorkflowStageDefinition;
+      stageIndex: number;
+      state: StageNodeState;
+      sessionTitle: string;
+      sessionId: string | null;
+      runId: string;
+      t: Translate;
+    }
+
+    /**
+     * 阶段详情摘要卡：复用 CatWorkstation 的当前姿态作为缩略插画，展示阶段名、会话标题、
+     * 状态/角色/当前徽章，以及阶段 id / 角色 / Agent Preset / 模型覆盖 / cwd / 会话 id。
+     * 位于 RunPanel 上方，不改变 RunPanel 任何既有操作区；uid 使用 detail-run-stage 前缀
+     * 避免与画布中同一阶段的 SVG defs id 冲突。
+     */
+    function StageSummaryCard(props: StageSummaryCardProps): ReactElement {
+      const { stage, stageIndex, state, sessionTitle, sessionId, runId, t } = props;
+      const metaItem = (key: string, label: string, value: string, mono?: boolean): ReactElement => h('div', { key },
+        h('div', { className: 'dsh-workflow-meta-label' }, label),
+        h('div', { className: `dsh-workflow-meta-value${mono ? ' dsh-workflow-mono' : ''}` }, value),
+      );
+      return h('section', { className: 'dsh-workflow-card dsh-workflow-stagesummary' },
+        h('div', { className: 'dsh-workflow-stagesummary-head' },
+          h('div', { className: 'dsh-workflow-stagesummary-art' },
+            h(CatWorkstation, { pose: state.pose, uid: `detail-${runId}-${stage.id}` }),
+          ),
+          h('div', { className: 'dsh-workflow-stagesummary-info' },
+            h('div', { className: 'dsh-workflow-stagesummary-kicker' },
+              h('span', null, `${t('stageDetail')} · ${t('stage')} ${stageOrdinal(stageIndex)}`),
+            ),
+            h('h2', { className: 'dsh-workflow-stagesummary-title' }, stage.name),
+            h('div', { className: 'dsh-workflow-stagesummary-session' },
+              h('span', null, t('sessionTitle')),
+              h('strong', null, sessionTitle),
+            ),
+            h('div', { className: 'dsh-workflow-stagesummary-badges' },
+              h(Badge, { tone: state.tone, label: t(state.statusKey), t }),
+              stage.role ? h(Badge, { tone: 'idle', label: `${t('roleLabel')}: ${stage.role}`, t }) : null,
+              state.current ? h(Badge, { tone: 'brand', label: t('current'), t }) : null,
+            ),
+          ),
+        ),
+        h('div', { className: 'dsh-workflow-stagesummary-meta' },
+          metaItem('stage-id', t('stageIdLabel'), stage.id, true),
+          metaItem('role', t('roleLabel'), stage.role || '—'),
+          metaItem('preset', t('agentPreset'), stage.agentPreset || '—'),
+          metaItem('model', t('modelOverride'), modelOverrideLabel(t, stage.model)),
+          metaItem('cwd', t('cwd'), stage.cwd || '.', true),
+          metaItem('session', t('session'), sessionId ? shortId(sessionId, 16) : t('noSession'), true),
+        ),
+      );
+    }
+
+    /** 只读阶段参数视图 props：用于尚未启动/暂无 runDetail/该阶段尚无运行状态时的阶段详情。 */
+    interface StageParamsViewProps {
+      stage: WorkflowStageDefinition;
+      stageIndex: number;
+      state: StageNodeState;
+      sessionTitle: string;
+      definition: WorkflowDefinition;
+      item: WorkflowDefinitionItem;
+      run: WorkflowRun | null;
+      selectedRunId: string | null;
+      runError: string | null;
+      runLoading: boolean;
+      activeRun: WorkflowRunSummary | null;
+      busy: boolean;
+      t: Translate;
+      locale: string;
+      onStart: () => void;
+      onOpenDefinition: () => void;
+      onRetryRun: () => void;
+    }
+
+    /**
+     * 只读阶段参数视图（无选中运行或该阶段尚无运行状态时使用）：
+     * 1) 顶部说明/操作卡（callout）：按优先级展示运行加载失败（可重试）、运行详情加载中、
+     *    定义无效/未信任（跳转定义详情审阅/查看校验错误）、无运行且已信任且无 activeRun
+     *    （启动按钮 → StartModal）、已有 activeRun（禁用启动并提示 workspaceBusy）；
+     * 2) 阶段参数卡：阶段 id / 角色 / agentPreset / 模型覆盖 / cwd / writeScope / timeoutMs /
+     *    maxAttempts / backoffMs / freshSessionOnRetry 与 prompt（pre 保留换行）；
+     * 3) 声明门禁列表（复用 GateCard 静态展示，无结果时显示“尚未评估”）；
+     * 4) 工作流输入定义（label/key/required/default/pattern）；
+     * 5) 运行输入（run.inputs，若已有运行详情则展示，否则给出未启动说明）。
+     * 纯只读展示；启动与跳转通过回调上抛，不直接发 RPC。
+     */
+    function StageParamsView(props: StageParamsViewProps): ReactElement {
+      const { stage, stageIndex, state, sessionTitle, definition, item, run, selectedRunId, runError, runLoading, activeRun, busy, t, locale, onStart, onOpenDefinition, onRetryRun } = props;
+      const runHasStage = Boolean(run && run.stages[stage.id]);
+      // —— callout 决策 ——
+      let tone: 'brand' | 'warn' | 'danger' = 'brand';
+      let icon = 'doc';
+      let title = t('noRunYetTitle');
+      let text = t('noRunYetHint');
+      const calloutActions: ReactElement[] = [];
+      const startButton = (disabled: boolean, titleText?: string): ReactElement => h('button', {
+        type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--primary', disabled,
+        title: titleText, onClick: onStart,
+      }, h(Glyph, { name: 'play' }), t('start'));
+      if (runError) {
+        tone = 'danger';
+        icon = 'stop';
+        title = t('runLoadFailedTitle');
+        text = `${t('actionFailed')}: ${runError}`;
+        calloutActions.push(h('button', { key: 'retry', type: 'button', className: 'dsh-workflow-btn', disabled: busy, onClick: onRetryRun }, h(Glyph, { name: 'refresh' }), t('refresh')));
+      } else if (selectedRunId && !run) {
+        // 选中了 run 但详情尚未到达（runError 已在上方处理）；runLoading 为 false 时也按加载中展示，等待轮询/effect。
+        icon = 'refresh';
+        title = t('runLoadingTitle');
+        text = t('runLoadingHint');
+      } else if (!run) {
+        if (!item.ok || !item.definition) {
+          tone = 'danger';
+          icon = 'doc';
+          title = t('invalidDefinition');
+          text = t('startInvalid');
+          calloutActions.push(h('button', { key: 'details', type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--primary', onClick: onOpenDefinition }, h(Glyph, { name: 'doc' }), t('viewValidationErrors')));
+        } else if (!item.trusted) {
+          tone = 'warn';
+          icon = 'doc';
+          title = t('notTrustedCalloutTitle');
+          text = t('errUntrusted');
+          calloutActions.push(h('button', { key: 'details', type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--primary', onClick: onOpenDefinition }, h(Glyph, { name: 'doc' }), t('openWorkflowDetails')));
+        } else if (activeRun) {
+          tone = 'warn';
+          text = `${t('noRunYetHint')} ${t('workspaceBusy')} (${shortId(activeRun.id, 11)})`;
+          calloutActions.push(h('span', { key: 'start', title: t('workspaceBusy') }, startButton(true, t('workspaceBusy'))));
+        } else {
+          calloutActions.push(h('span', { key: 'start' }, startButton(false)));
+        }
+      } else if (!runHasStage) {
+        tone = 'warn';
+        icon = 'doc';
+        title = t('noRunYetTitle');
+        text = activeRun ? `${t('noRunYetHint')} ${t('workspaceBusy')} (${shortId(activeRun.id, 11)})` : t('noRunYetHint');
+      } else if (runLoading) {
+        // 理论兜底：有 runStage 时上层会渲染 RunPanel；此分支仅保证异常数据下不空白。
+        icon = 'refresh';
+        title = t('runLoadingTitle');
+        text = t('runLoadingHint');
+      }
+
+      const paramItem = (key: string, label: string, value: string, mono?: boolean): ReactElement => h('div', { key, className: 'dsh-workflow-params-item' },
+        h('div', { className: 'dsh-workflow-meta-label' }, label),
+        h('div', { className: `dsh-workflow-params-value${mono ? ' dsh-workflow-mono' : ''}` }, value),
+      );
+      const paramCard = h('section', { key: 'params', className: 'dsh-workflow-card' },
+        h('div', { className: 'dsh-workflow-params-section-head' },
+          h('div', null,
+            h('h2', { className: 'dsh-workflow-section-title', style: { marginBottom: '2px' } }, t('stageParameters')),
+            h('div', { className: 'dsh-workflow-params-section-sub' }, t('stageParametersSub')),
+          ),
+          h('div', { className: 'dsh-workflow-actions' },
+            h(Badge, { tone: state.tone, label: t(state.statusKey), t }),
+            stage.role ? h(Badge, { tone: 'idle', label: `${t('roleLabel')}: ${stage.role}`, t }) : null,
+          ),
+        ),
+        h('div', { className: 'dsh-workflow-params-grid' },
+          paramItem('stage-id', t('stageIdLabel'), `${stageOrdinal(stageIndex)} · ${stage.id}`, true),
+          paramItem('session', t('sessionTitle'), sessionTitle, true),
+          paramItem('role', t('roleLabel'), stage.role || '—'),
+          paramItem('preset', t('agentPreset'), stage.agentPreset || '—'),
+          paramItem('model', t('modelOverride'), modelOverrideLabel(t, stage.model)),
+          paramItem('cwd', t('cwd'), stage.cwd || '.', true),
+          paramItem('write-scope', t('writeScope'), stage.writeScope === undefined ? '—' : JSON.stringify(stage.writeScope), true),
+          paramItem('timeout', t('timeout'), `${stage.timeoutMs} ms`),
+          paramItem('max-attempts', t('maxAttempts'), String(stage.maxAttempts)),
+          paramItem('backoff', t('backoff'), `${stage.backoffMs} ms`),
+          paramItem('retry-session', t('freshSession'), stage.freshSessionOnRetry ? t('freshSession') : t('reuseSession')),
+        ),
+        h('div', { className: 'dsh-workflow-divider' }),
+        h('div', { className: 'dsh-workflow-small-title' }, t('stagePrompt')),
+        h('pre', { className: 'dsh-workflow-code-block dsh-workflow-params-prompt' }, stage.prompt),
+      );
+
+      const gatesCard = h('section', { key: 'gates', className: 'dsh-workflow-card' },
+        h('div', { className: 'dsh-workflow-params-section-head' },
+          h('div', null,
+            h('h2', { className: 'dsh-workflow-section-title', style: { marginBottom: '2px' } }, t('plannedGates')),
+            h('div', { className: 'dsh-workflow-params-section-sub' }, t('gateMix', { auto: stage.gates.filter((gate) => gate.type !== 'manual').length, manual: stage.gates.filter((gate) => gate.type === 'manual').length })),
+          ),
+        ),
+        stage.gates.length === 0
+          ? h('div', { className: 'dsh-workflow-muted' }, '—')
+          : h('div', { className: 'dsh-workflow-gate-list' }, stage.gates.map((gate, gateIndex) => h(GateCard, {
+            key: gateIndex, gate, gateIndex, t, locale,
+          }))),
+      );
+
+      const inputEntries = Object.entries(definition.inputs || {});
+      const inputsCard = h('section', { key: 'inputs', className: 'dsh-workflow-card' },
+        h('h2', { className: 'dsh-workflow-section-title' }, t('workflowInputsTitle')),
+        inputEntries.length === 0
+          ? h('div', { className: 'dsh-workflow-muted' }, t('noInputsDeclared'))
+          : h('div', { className: 'dsh-workflow-input-list' }, inputEntries.map(([key, def]) => h('div', { key, className: 'dsh-workflow-input-row' },
+            h('div', { className: 'dsh-workflow-input-row-head' },
+              h('span', { className: 'dsh-workflow-input-row-label' }, def.label),
+              h('span', { className: 'dsh-workflow-input-row-key' }, key),
+              h(Badge, { tone: def.required ? 'warn' : 'idle', label: def.required ? t('required') : t('optional'), t }),
+            ),
+            h('div', { className: 'dsh-workflow-input-row-body' },
+              h('div', { className: 'dsh-workflow-input-row-line' },
+                h('span', null, h('strong', null, `${t('inputType')}: `), def.type || '—'),
+                h('span', null, h('strong', null, `${t('defaultValue')}: `), def.default ? def.default : '—'),
+              ),
+              def.pattern ? h('div', { className: 'dsh-workflow-input-row-line' },
+                h('span', null, h('strong', null, `${t('pattern')}: `), h('code', { className: 'dsh-workflow-code' }, def.pattern))) : null,
+            ),
+          ))),
+      );
+
+      const runInputs = run && run.inputs ? run.inputs : null;
+      const runInputEntries = runInputs ? Object.entries(runInputs) : [];
+      const runInputsCard = h('section', { key: 'run-inputs', className: 'dsh-workflow-card' },
+        h('h2', { className: 'dsh-workflow-section-title' }, t('runInputsTitle')),
+        !run
+          ? h('div', { className: 'dsh-workflow-muted' }, selectedRunId ? (runError ? t('runLoadFailedTitle') : t('runLoadingTitle')) : t('noRunInputs'))
+          : runInputEntries.length === 0
+            ? h('div', { className: 'dsh-workflow-muted' }, t('runInputsEmpty'))
+            : h('div', { className: 'dsh-workflow-input-list' }, runInputEntries.map(([key, value]) => {
+              const declared = (definition.inputs || {})[key];
+              return h('div', { key, className: 'dsh-workflow-input-row' },
+                h('div', { className: 'dsh-workflow-input-row-head' },
+                  h('span', { className: 'dsh-workflow-input-row-label' }, declared ? declared.label : key),
+                  h('span', { className: 'dsh-workflow-input-row-key' }, key),
+                ),
+                h('div', { className: 'dsh-workflow-input-row-body' },
+                  h('pre', { className: 'dsh-workflow-input-value' }, value ? value : t('notProvided')),
+                ),
+              );
+            })),
+      );
+
+      const callout = h('section', {
+        key: 'callout', className: 'dsh-workflow-card dsh-workflow-params-callout', 'data-tone': tone,
+        role: tone === 'danger' ? 'alert' : 'status',
+      },
+        h('div', { className: 'dsh-workflow-params-callout-icon' }, h(Glyph, { name: icon, size: 19 })),
+        h('div', { className: 'dsh-workflow-params-callout-body' },
+          h('div', { className: 'dsh-workflow-params-callout-title' }, title),
+          h('div', { className: 'dsh-workflow-params-callout-text' }, text),
+        ),
+        calloutActions.length > 0 ? h('div', { className: 'dsh-workflow-params-callout-actions' }, calloutActions) : null,
+      );
+
+      return h('div', { className: 'dsh-workflow-stack' }, callout, paramCard, gatesCard, inputsCard, runInputsCard);
+    }
+
+    /** 画布居中状态卡片的种类：加载 / 工作区或列表错误 / 空态 / 定义无效。 */
+    type CanvasStateKind = 'loading' | 'workspaceError' | 'noWorkspace' | 'definitionsError' | 'noDefinitions' | 'noDefinition' | 'invalid';
+
+    /** CanvasStateCard props：覆盖在画布背景上的居中空态/错误卡（含重试与打开定义详情）。 */
+    interface CanvasStateCardProps {
+      kind: CanvasStateKind;
+      t: Translate;
+      message?: string | null;
+      errors?: WorkflowValidationError[];
+      onRetry: () => void;
+      onOpenDefinition: () => void;
+    }
+
+    /**
+     * 画布状态卡片：加载/无工作区/无定义/定义无效/加载错误时，在氛围背景上方居中展示。
+     * - loading/noWorkspace/noDefinitions/noDefinition 使用打盹猫插画（复用 CatWorkstation）；
+     * - 错误与无效定义使用警示图标 + role=alert；无效定义列出校验错误摘要（code/path/message）
+     *   并提供“查看校验错误”主按钮打开定义详情；空态/错误提供刷新按钮（重试当前加载）；
+     * - 所有文案来自 MESSAGES；`.dsh-plugin-workflow/workflows` 创建提示由 noDefinitionsHint 提供。
+     */
+    function CanvasStateCard(props: CanvasStateCardProps): ReactElement {
+      const { kind, t, errors, onRetry, onOpenDefinition } = props;
+      const showArt = kind === 'loading' || kind === 'noWorkspace' || kind === 'noDefinitions' || kind === 'noDefinition';
+      let title = '';
+      let text = '';
+      let icon = 'doc';
+      if (kind === 'loading') {
+        title = t('loadingCanvas');
+        text = t('canvasSubtitle');
+      } else if (kind === 'workspaceError' || kind === 'definitionsError') {
+        title = t('canvasLoadErrorTitle');
+        text = props.message ? `${t('actionFailed')}: ${props.message}` : t('actionFailed');
+        icon = 'stop';
+      } else if (kind === 'noWorkspace') {
+        title = t('canvasNoWorkspaceTitle');
+        text = t('canvasNoWorkspaceHint');
+      } else if (kind === 'noDefinitions') {
+        title = t('noDefinitions');
+        text = t('noDefinitionsHint');
+      } else if (kind === 'noDefinition') {
+        title = t('canvasNoDefinitionTitle');
+        text = t('canvasNoDefinitionHint');
+      } else {
+        title = t('invalidDefinition');
+        text = t('invalidCardHint');
+        icon = 'stop';
+      }
+      const isAlert = kind === 'workspaceError' || kind === 'definitionsError' || kind === 'invalid';
+      const actions: ReactElement[] = [];
+      if (kind === 'invalid') {
+        actions.push(
+          h('button', { key: 'detail', type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--primary', onClick: onOpenDefinition },
+            h(Glyph, { name: 'doc' }), t('viewValidationErrors')),
+          h('button', { key: 'refresh', type: 'button', className: 'dsh-workflow-btn', onClick: onRetry },
+            h(Glyph, { name: 'refresh' }), t('refresh')),
+        );
+      } else if (kind !== 'loading') {
+        actions.push(h('button', { key: 'refresh', type: 'button', className: 'dsh-workflow-btn', onClick: onRetry },
+          h(Glyph, { name: 'refresh' }), t('refresh')));
+      }
+      const errorList = kind === 'invalid' ? (errors || []) : [];
+      return h('div', { className: 'dsh-workflow-canvas-overlay' },
+        h('section', {
+          className: 'dsh-workflow-statecard', 'data-kind': kind,
+          role: isAlert ? 'alert' : 'status',
+          'aria-live': kind === 'loading' ? 'polite' : undefined,
+        },
+          showArt
+            ? h('div', { className: 'dsh-workflow-statecard-art' }, h(CatWorkstation, { pose: 'idle', uid: `state-${kind}` }))
+            : h('div', { className: 'dsh-workflow-statecard-icon' }, h(Glyph, { name: icon, size: 22 })),
+          h('h2', { className: 'dsh-workflow-statecard-title' }, title),
+          h('p', { className: 'dsh-workflow-statecard-text' }, text),
+          kind === 'invalid'
+            ? (errorList.length > 0
+              ? h('div', null,
+                h('div', { className: 'dsh-workflow-form-hint', style: { marginTop: '11px', textAlign: 'left' } }, t('validationSummary', { count: errorList.length })),
+                h('ul', { className: 'dsh-workflow-statecard-errors' }, errorList.map((error, index) => h('li', { key: `${error.code}-${index}` },
+                  h('div', { className: 'dsh-workflow-mono' }, `${error.code}${error.path ? ` · ${error.path}` : ''}`),
+                  h('div', { style: { marginTop: '2px' } }, error.message),
+                ))),
+              )
+              : h('div', { className: 'dsh-workflow-form-hint', style: { marginTop: '10px', textAlign: 'left' } }, t('invalidNoDetails')))
+            : null,
+          actions.length > 0 ? h('div', { className: 'dsh-workflow-statecard-actions' }, actions) : null,
+        ),
+      );
     }
 
     /**
@@ -2952,11 +5768,17 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
      * 把 ctx 闭包进 Workbench。
      * Workbench 集中管理：
      * - 全部状态：locale、工作区/定义/运行列表、当前选择、运行详情、加载/错误/忙碌、通知、
-     *   刷新信号、弹窗开关、受控表单（信任勾选、反馈、重试原因）；
+     *   刷新信号、弹窗开关、受控表单（信任勾选、反馈、重试原因）、详情页视图 detailView；
      * - 三个数据加载 effect：工作区列表、定义+运行列表、运行详情，以及取消竞态标记；
+     * - 画布上下文派生：当前定义、该定义的 runs（按更新时间倒序）、最新/活动 run 默认选择与
+     *   列表刷新回退（两个专用 effect）、当前 run 详情校验（activeRunDetail）；
      * - SSE/轮询失效通知到 reload、成功通知 5 秒自动关闭；
      * - 写操作：信任/撤销、启动、暂停/恢复/取消、人工批准/拒绝、重试、打开会话；
-     * - 渲染优先级（content 条件链）、侧栏列表、弹窗挂载、滚动复位。
+     * - 画布/浮层渲染：顶部浮动栏、CanvasStage（含节点与背景）、RunDock、runError 小卡、
+     *   居中状态卡（加载/空/错误/定义无效）、覆盖式详情页（DefinitionPanel / RunPanel /
+     *   StageParamsView）、弹窗挂载、详情滚动复位与焦点/Escape 处理。
+     * - 选择切换处理器（selectWorkspace/selectDefinition/selectRun）、节点/锚点打开详情
+     *   （openStageDetail/openDefinitionDetail）、顶部主按钮启动校验（requestStart）。
      * 子组件（DefinitionPanel/RunPanel/StartModal 等）不直接发写请求，只通过回调把用户意图
      * 交回这里，因此核对数据流和竞态时先看本函数。
      * 并发模型：RPC 均为异步且不中止；每个 effect 用局部 cancelled 忽略迟到响应；写操作通过
@@ -2972,12 +5794,15 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
         useEffect(() => ctx.locale.subscribe(() => setLocale(currentLocale(ctx))), []);
         // 每次渲染按当前 locale 生成 t；子组件拿到的 t 会随语言切换而更新。
         const t: Translate = (key, vars) => translate(locale, key, vars);
-        // —— 数据列表与选择上下文 ——
+        // —— 数据列表与画布选择上下文 ——
         // workspaces/workspaceId：工作区下拉选项与当前工作区；workspaceId 变化触发定义+运行重载。
-        // definitions/runs：当前工作区的定义列表与运行列表；selectedDefinitionId/selectedRunId
-        // 决定侧栏高亮与主内容区视图（selectedRunId 优先，详情在 runDetail）。
-        // runDetail：当前选中运行的完整详情（仅当 run.id === selectedRunId 时用于渲染）。
-        // selectedStageId：RunPanel 中用户选中的阶段；切换运行/工作区时重置。
+        // definitions/runs：当前工作区的定义列表与运行列表（仅当前工作区，延续 workspace 隔离）。
+        // selectedDefinitionId：顶部“工作流”下拉的选择；决定画布节点、运行候选与详情上下文。
+        // selectedRunId：当前定义的运行选择；runsForDefinition 排序后默认最新 run，可为 null。
+        // runDetail：当前选中运行的完整详情（仅当 run.id === selectedRunId 且选择未变时消费）。
+        // selectedStageId：详情页 RunPanel 的时间线选中阶段；打开阶段详情时同步。
+        // detailView：null 显示画布；definition 打开定义详情；stage 打开阶段详情（覆盖画布，
+        // CanvasStage 仍挂载并用 isHidden 隐藏，返回时保留 view/positions；切换上下文时关闭）。
         const [workspaces, setWorkspaces] = useState<WorkflowWorkspace[]>([]);
         const [workspaceId, setWorkspaceId] = useState<string>('');
         const [definitions, setDefinitions] = useState<WorkflowDefinitionItem[]>([]);
@@ -2986,11 +5811,12 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
         const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
         const [runDetail, setRunDetail] = useState<WorkflowRunDetail | null>(null);
         const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+        const [detailView, setDetailView] = useState<DetailView | null>(null);
         // —— 加载态、错误与全局忙碌 ——
         // loading：工作区上下文（定义+运行列表）是否处于“真实切换/首次加载”中；仅
-        // previousWorkspaceRef 判定为切换时置 true，后台刷新不置，避免内容区闪 loading。
-        // definitionsError / runError：列表加载或运行详情加载失败的本地化文案，分别在内容区
-        // 显示错误卡（重试按钮触发 reload）；workspacesError 单独控制工作区加载错误。
+        // previousWorkspaceRef 判定为切换时置 true，后台刷新不置，避免画布闪 loading。
+        // definitionsError / runError：列表加载或运行详情加载失败的本地化文案；列表错误覆盖
+        // 画布显示错误卡，运行详情错误以画布上方的小错误卡展示（不遮挡阶段节点，可重试）。
         // busy：写操作（runCommand/submitStart/openSession）进行中；禁用按钮/输入、设置
         // aria-busy。它只是渲染态标记，不是互斥锁（防止并发主要靠按钮 disabled）。
         // workspacesLoading：工作区列表加载中（初始为 true，也是 refresh 时禁用控件的条件）。
@@ -2999,7 +5825,8 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
         const [runError, setRunError] = useState<string | null>(null);
         const [busy, setBusy] = useState<boolean>(false);
         // —— 通知与刷新信号 ——
-        // notice：顶部通知；success 由下方 effect 5 秒后自动清除，error 常驻到手动关闭/被替换。
+        // notice：主区域顶部浮层通知；success 由下方 effect 5 秒后自动清除，error 常驻到手动
+        // 关闭/被替换。浮层绝对定位，不占据画布布局高度。
         // reload：递增即触发 definitions/runs 与 run detail 两个 effect 重新拉取（SSE/轮询、
         // 写命令成功、handleError、手动刷新都会递增）。
         // workspacesReload：只递增以重新拉取工作区列表（仅手动刷新/工作区加载失败重试）；
@@ -3010,8 +5837,8 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
         const [workspacesLoading, setWorkspacesLoading] = useState<boolean>(true);
         const [workspacesError, setWorkspacesError] = useState<string | null>(null);
         // —— 弹窗与受控表单 ——
-        // startTarget：非空即打开 StartModal（点击“启动运行”设为当前定义项）；成功/关闭时清空。
-        // trustChecked：信任前的“已审阅”复选框；切换定义或定义哈希变化时在下方 effect 重置。
+        // startTarget：非空即打开 StartModal（顶部主按钮/DefinitionPanel/参数视图设为当前定义项）；
+        // 成功/关闭时清空。trustChecked：信任前的“已审阅”复选框；切换定义或定义哈希变化时重置。
         // feedback：人工门禁反馈（批准备注/拒绝原因），由 RunPanel 受控读写；拒绝必填。
         // retryReason：人工重试原因；由 RunPanel 受控读写，重试按钮按非空启用。
         // askCancel：为真时打开 CancelModal；仅由取消成功回调或关闭操作复位。
@@ -3021,12 +5848,23 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
         const [retryReason, setRetryReason] = useState<string>('');
         const [askCancel, setAskCancel] = useState<boolean>(false);
         // —— 跨渲染 ref ——
-        // contentRef：主内容滚动容器；切换工作区/定义/运行时把 scrollTop 归零。
+        // detailScrollRef：详情页滚动容器；切换详情/阶段/工作区/定义/运行时把 scrollTop 归零。
+        // backBtnRef：从画布打开详情页时把焦点移到“返回画布”按钮；详情内切换阶段不抢焦点。
         // previousWorkspaceRef：上一次真正加载的工作区 id，用来区分“真实切换”和“后台刷新”。
         // loadedRunIdRef：当前详情已成功加载到的 run id，用来区分“切换运行”和“同 run 刷新”。
-        const contentRef = useRef<HTMLElement | null>(null);
+        // selectedRunIdRef：列表刷新 effect 读取最新选中 run，避免把该 effect 依赖到
+        //   selectedRunId 而在 submitStart 后旧 runs 列表尚未刷新时误判、回退掉新运行的选中。
+        // dialogOpenRef：详情页 Escape 监听读取；弹窗打开时让弹窗优先关闭（不返回画布）。
+        // detailWasOpenRef：区分“打开详情”与“详情内切换阶段”，仅在打开时移动焦点。
+        const detailScrollRef = useRef<HTMLDivElement | null>(null);
+        const backBtnRef = useRef<HTMLButtonElement | null>(null);
         const previousWorkspaceRef = useRef<string>('');
         const loadedRunIdRef = useRef<string | null>(null);
+        const selectedRunIdRef = useRef<string | null>(null);
+        selectedRunIdRef.current = selectedRunId;
+        const dialogOpenRef = useRef<boolean>(false);
+        dialogOpenRef.current = Boolean(startTarget || askCancel);
+        const detailWasOpenRef = useRef<boolean>(false);
 
         // 递增 reload：触发定义/运行列表与运行详情重新拉取，不刷新工作区列表。
         const triggerReload = (): void => setReload((value) => value + 1);
@@ -3051,26 +5889,51 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
          * 加载工作区列表：挂载时与 workspacesReload 变化（手动刷新/错误重试）时触发。
          * - 不依赖 reload：SSE/轮询/写命令触发的 reload 不会重查工作区列表；
          * - 进入时先置 workspacesLoading=true 并清错误；期间工作区下拉与刷新按钮禁用，
-         *   内容区在 workspacesLoading 期间统一显示 loading 卡（每次拉取工作区都如此）；
+         *   画布在 workspacesLoading 期间统一显示居中 loading 卡（每次拉取工作区都如此，
+         *   CanvasStage 仍在浮层下保留挂载，避免手动刷新丢失视图/节点位置）；
          * - cancelled 防竞态：连续刷新或卸载后，旧请求的迟到响应直接忽略；
-         * - 成功：items 缺省 []；用函数式 setWorkspaceId——当前选择仍存在则保留，否则回退到
-         *   第一个工作区，列表为空则置 ''（避免刷新把用户选中的工作区冲掉）；
+         * - 成功：items 缺省 []；当前 workspaceId 仍存在则保留，否则回退第一个工作区/空字符串
+         *   （避免刷新把用户选中的工作区冲掉）。只要发生实际切换（含当前工作区被移除后的回退），
+         *   立即清空定义/运行/选择/详情/阶段/受控输入/弹窗/通知，保证旧工作区上下文绝不串到新
+         *   工作区；workspaceId 在 effect 触发时从当次渲染闭包捕获（workspacesReload 变化会重建
+         *   effect），这样可以在同一个成功回调里同步完成清理；
          * - 失败：记录 workspacesError，并清空 workspaces/workspaceId 以及定义/运行列表、选择、
-         *   运行详情与相关错误；内容区改为显示错误卡（重试按钮调用 triggerRefresh）；
+         *   运行详情与相关错误；画布改为显示错误态卡片（重试按钮调用 triggerRefresh）；
          * - cleanup 把 cancelled 置 true。
          */
         useEffect(() => {
           let cancelled = false;
           setWorkspacesLoading(true);
           setWorkspacesError(null);
-          // 拉取工作区列表；成功后决定是否保留当前选择（见下方 setWorkspaceId 函数式更新）。
+          // 拉取工作区列表；成功后决定是否保留当前选择，并在实际切换工作区时清理下游上下文。
           rpc<WorkflowWorkspaceList>('workspaces.list', {}).then((value) => {
             if (cancelled) return;
             const items = (value && value.items) || [];
             setWorkspaces(items);
             setWorkspacesLoading(false);
             // 只有当前 workspaceId 仍在新列表中才保留，否则选第一项或清空。
-            setWorkspaceId((current) => (current && items.some((item) => item.id === current)) ? current : ((items[0] && items[0].id) || ''));
+            const currentWorkspace = workspaceId;
+            const nextWorkspaceId = currentWorkspace && items.some((item) => item.id === currentWorkspace)
+              ? currentWorkspace
+              : ((items[0] && items[0].id) || '');
+            if (nextWorkspaceId !== currentWorkspace) {
+              setWorkspaceId(nextWorkspaceId);
+              setDefinitions([]);
+              setRuns([]);
+              setDefinitionsError(null);
+              setRunError(null);
+              setSelectedDefinitionId(null);
+              setSelectedRunId(null);
+              setRunDetail(null);
+              setSelectedStageId(null);
+              setDetailView(null);
+              setFeedback('');
+              setRetryReason('');
+              setTrustChecked(false);
+              setStartTarget(null);
+              setAskCancel(false);
+              setNotice(null);
+            }
           }).catch((error: unknown) => {
             if (cancelled) return;
             setWorkspacesLoading(false);
@@ -3085,6 +5948,14 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
             setRunDetail(null);
             setRunError(null);
             setDefinitionsError(null);
+            setSelectedStageId(null);
+            setDetailView(null);
+            setFeedback('');
+            setRetryReason('');
+            setTrustChecked(false);
+            setStartTarget(null);
+            setAskCancel(false);
+            setNotice(null);
           });
           return () => { cancelled = true; };
         }, [workspacesReload]);
@@ -3098,13 +5969,15 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
          * - 竞态：局部 cancelled 在依赖变化/卸载时置 true，迟到响应被丢弃；
          * - previousWorkspaceRef 判定“真实切换”：只有 workspaceId 与上次加载值不同才置
          *   loading=true 并清 definitionsError；后台刷新（同一工作区、仅 reload 变化）不置
-         *   loading，也不先清空 definitions/runs，因此列表保持挂载、不抢焦点、不跳滚动；
+         *   loading，也不先清空 definitions/runs，因此画布节点保持挂载、不闪白；
          * - 请求：definitions.list 与 runs.list 用 Promise.all 并行；任一失败整体进入 catch；
          * - 成功：原位更新 definitions/runs，清 definitionsError；selectedDefinitionId 若仍存在
-         *   则保留，否则选第一个定义或 null；不自动选择运行、不改 selectedRunId/runDetail；
+         *   则保留，否则选第一个定义或 null；运行选择不在此 effect 里直接改，而由上方
+         *   “定义变化 effect”和“列表刷新回退 effect”按最新 runs/当前定义校准（保留仍有效的
+         *   selectedRunId，否则回退最新或 null；运行被移除时关闭阶段详情、清空受控输入）；
          *   最后关闭 loading；
          * - 失败：记录 definitionsError，清空 definitions/runs/定义选择/运行选择/详情/运行错误；
-         *   内容区显示错误卡（重试调用 triggerReload）。
+         *   画布显示错误态卡片（重试调用 triggerReload）。
          * 注意：错误文案在失败时已本地化为字符串存入 state，之后切换语言不会重译旧错误；
          * 下次成功刷新或触发新错误时会更新。
          */
@@ -3136,7 +6009,7 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
             setDefinitionsError(null);
             setDefinitions(items);
             setRuns((runValue && runValue.items) || []);
-            // 保留仍然存在的定义选择；否则回退到第一个定义（或 null 让内容区显示引导）。
+            // 保留仍然存在的定义选择；否则回退到第一个定义（或 null 让画布显示选择引导）。
             setSelectedDefinitionId((current) => {
               if (current && items.some((item) => item.id === current)) return current;
               return items[0] ? items[0].id : null;
@@ -3153,13 +6026,17 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
             setSelectedRunId(null);
             setRunDetail(null);
             setRunError(null);
+            setSelectedStageId(null);
+            setDetailView(null);
+            setFeedback('');
+            setRetryReason('');
           });
           return () => { cancelled = true; };
         }, [workspaceId, reload]);
 
         /**
          * 加载当前选中运行的详情：依赖 [selectedRunId, reload]。
-         * 触发来源：点击运行列表（selectedRunId 变化）、启动成功（submitStart 选中新 run 并
+         * 触发来源：切换运行下拉（selectedRunId 变化）、启动成功（submitStart 选中新 run 并
          * 触发 reload）、后台刷新（reload 递增）。
          * - 无 selectedRunId：清 loadedRunIdRef/runDetail/runError 并返回；
          * - 竞态与防闪白：
@@ -3171,8 +6048,8 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
          *     防止旧请求或错误响应覆盖当前选择；渲染层还会再次核对 runDetail.run.id。
          * - 成功：记录 loadedRunIdRef=selectedRunId，写入详情并清除 runError；
          * - 失败：清 loadedRunIdRef；若错误码为 run/not-found，视为运行已不存在，静默清空
-         *   selectedRunId 与详情（内容区回退到定义/概览）；其它错误清空详情并设置 runError
-         *   （内容区显示错误卡，重试触发 reload）。
+         *   selectedRunId 与详情并关闭阶段详情（画布节点回退为待运行）；其它错误清空详情并
+         *   设置 runError（画布上方小错误卡/参数视图 callout 展示，重试触发 reload）。
          * - 不依赖 workspaceId：运行 id 全局唯一，切换工作区时由 selectWorkspace 先清空选择。
          */
         useEffect(() => {
@@ -3205,6 +6082,9 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
             if (errorInfo(error).code === 'run/not-found') {
               setSelectedRunId(null);
               setRunDetail(null);
+              setSelectedStageId(null);
+              // 运行已不存在：关闭阶段详情（定义详情仍可保留），画布回退到待运行节点。
+              setDetailView((view) => (view && view.kind === 'stage' ? null : view));
             } else {
               setRunDetail(null);
               setRunError(friendlyError(t, error));
@@ -3213,14 +6093,73 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
           return () => { cancelled = true; };
         }, [selectedRunId, reload]);
 
-        // 内容区滚动复位：切换工作区、定义或运行后把主内容滚动到顶部。
-        // 依赖不含 reload 与 selectedStageId：后台刷新、阶段切换时保留用户当前滚动位置。
+        // 详情页滚动复位：切换详情/阶段/工作区/定义/运行后把滚动容器归零。
+        // detailView 对象在阶段切换时会更新，因此也覆盖 RunPanel 时间线换阶段；不含 reload，
+        // 后台刷新保持用户滚动位置。
         useEffect(() => {
-          if (contentRef.current) contentRef.current.scrollTop = 0;
-        }, [workspaceId, selectedDefinitionId, selectedRunId]);
+          if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0;
+        }, [detailView, workspaceId, selectedDefinitionId, selectedRunId]);
+
+        // 打开详情时把焦点移到“返回画布”按钮（仅画布→详情；详情内切换阶段不抢焦点）。
+        const detailOpen = detailView !== null;
+        useEffect(() => {
+          if (detailOpen && !detailWasOpenRef.current && backBtnRef.current) backBtnRef.current.focus();
+          detailWasOpenRef.current = detailOpen;
+        }, [detailOpen]);
+
+        // 详情页 Escape 返回画布：只在详情打开时注册 document keydown；弹窗打开时
+        // dialogOpenRef 为真，让 Modal 自己的 Escape 优先关闭弹窗。注意 Modal 与这里都挂在
+        // document 上，Modal 关闭弹窗时本次事件仍会到达这里，所以必须靠 ref 跳过，避免
+        // 同一次 Escape 既关弹窗又返回画布。
+        useEffect(() => {
+          if (!detailView) return undefined;
+          const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || dialogOpenRef.current) return;
+            setDetailView(null);
+          };
+          document.addEventListener('keydown', onKeyDown);
+          return () => document.removeEventListener('keydown', onKeyDown);
+        }, [detailView]);
+
+        // 定义切换（含列表刷新导致的回退）：关闭旧详情/阶段与受控输入，并为新定义选择最新 run。
+        // 依赖只有 selectedDefinitionId：只在定义改变时触发；不依赖 runs 变化，避免在
+        // submitStart 刚选中新 run、runs 列表尚未刷新时误清选择。
+        useEffect(() => {
+          setDetailView(null);
+          setSelectedStageId(null);
+          setFeedback('');
+          setRetryReason('');
+          const candidates = runsForDefinition(runs, selectedDefinitionId);
+          setSelectedRunId((current) => {
+            if (current && candidates.some((run) => run.id === current)) return current;
+            return candidates.length > 0 ? candidates[0].id : null;
+          });
+        }, [selectedDefinitionId]);
+
+        // 列表刷新后的运行回退：当前 run 仍在当前定义的 runs 中则保留，否则回退最新 run 或 null。
+        // 依赖 [runs, selectedDefinitionId] 而不是 selectedRunId：用户切换运行或 submitStart 设置
+        // 新 run 时不需要校验；只有服务端 runs 列表刷新后才按最新列表校准（读取 selectedRunIdRef）。
+        useEffect(() => {
+          if (!selectedDefinitionId) {
+            if (selectedRunIdRef.current !== null) setSelectedRunId(null);
+            return;
+          }
+          const candidates = runsForDefinition(runs, selectedDefinitionId);
+          const current = selectedRunIdRef.current;
+          if (current && candidates.some((run) => run.id === current)) return;
+          const next = candidates.length > 0 ? candidates[0].id : null;
+          if (current !== next) {
+            setSelectedRunId(next);
+            // 运行被移除/切换时关闭旧阶段详情并清空受控输入；已打开的定义详情不受影响。
+            setDetailView((view) => (view && view.kind === 'stage' ? null : view));
+            setSelectedStageId(null);
+            setFeedback('');
+            setRetryReason('');
+          }
+        }, [runs, selectedDefinitionId]);
 
         // 当前选中的定义对象：从列表按 selectedDefinitionId 查找；找不到时为 null
-        // （例如列表刷新后定义被移除，此时内容区回退到 Overview）。
+        // （例如列表刷新后定义被移除，此时画布显示空态/错误卡，不渲染旧定义节点）。
         const selectedDefinition = useMemo<WorkflowDefinitionItem | null>(
           () => definitions.find((item) => item.id === selectedDefinitionId) || null,
           [definitions, selectedDefinitionId],
@@ -3232,6 +6171,31 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
           () => runs.find((item) => !['succeeded', 'cancelled'].includes(item.status)) || null,
           [runs],
         );
+        // 当前定义对应的运行（按更新时间倒序）：运行下拉、默认选择、RunDock 摘要都基于它。
+        const definitionRuns = useMemo<WorkflowRunSummary[]>(
+          () => runsForDefinition(runs, selectedDefinitionId),
+          [runs, selectedDefinitionId],
+        );
+        // 当前选中运行的列表摘要（详情尚未加载时用于 RunDock / 详情头部）；可能为 null。
+        const selectedRunSummary = useMemo<WorkflowRunSummary | null>(
+          () => definitionRuns.find((run) => run.id === selectedRunId) || null,
+          [definitionRuns, selectedRunId],
+        );
+        // 校验后的运行详情：只有 runDetail.run.id === selectedRunId 时才消费，防止旧响应错位。
+        const activeRunDetail = runDetail && selectedRunId && runDetail.run.id === selectedRunId ? runDetail : null;
+        const selectedDefinitionName = selectedDefinition ? (selectedDefinition.definition?.name || selectedDefinition.id) : '';
+        const selectedDefinitionValid = Boolean(selectedDefinition && selectedDefinition.ok && selectedDefinition.definition);
+
+        // 详情内阶段校验：当前定义移除该阶段（如刷新后 YAML 改动）时关闭阶段详情并回到画布。
+        useEffect(() => {
+          if (!detailView || detailView.kind !== 'stage') return;
+          const definition = selectedDefinition && selectedDefinition.definition;
+          if (!definition || !definition.stages.some((stage) => stage.id === detailView.stageId)) {
+            setDetailView(null);
+            setSelectedStageId(null);
+          }
+        }, [detailView, selectedDefinition]);
+
         // 信任勾选复位：切换定义（id 变化）或定义哈希变化（重载后内容/角色版本变化）时取消勾选，
         // 强制用户针对当前审查的版本重新确认。成功信任时 trust 处理函数也会主动清空。
         const selectedHash = selectedDefinition ? selectedDefinition.definitionHash : null;
@@ -3288,10 +6252,10 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
 
         /**
          * 切换工作区（工作区下拉 onChange）。
-         * 立即进入 loading（真实切换，列表尚未回来时内容区显示 loading），并清空所有下游状态：
-         * 定义/运行列表、错误、定义/运行选择、运行详情、阶段选择与当前通知。
-         * 未直接清空 trustChecked/feedback/retryReason：RunPanel/DefinitionPanel 已卸载，且
-         * 点击列表项、信任成功、审批/重试成功与定义哈希变化 effect 会分别重置它们。
+         * 立即进入 loading（真实切换，列表尚未回来时画布显示居中加载卡），并清空所有下游状态：
+         * 定义/运行列表、错误、定义/运行选择、运行详情、阶段选择、详情页、受控输入、弹窗与
+         * 当前通知。CanvasStage 以 workspaceId|definitionId 为 key，切工作区会自动重建并只
+         * 读取新工作区自己的 localStorage 视图/位置，旧工作区的选择不会串入新画布。
          * 实际加载由 [workspaceId, reload] effect 完成（此时 previousWorkspaceRef 仍是旧值，
          * 也会触发 loading=true 与清 definitionsError）。
          */
@@ -3306,7 +6270,48 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
           setSelectedRunId(null);
           setRunDetail(null);
           setSelectedStageId(null);
+          setDetailView(null);
+          setFeedback('');
+          setRetryReason('');
+          setTrustChecked(false);
+          setStartTarget(null);
+          setAskCancel(false);
           setNotice(null);
+        };
+
+        /**
+         * 切换工作流定义（顶部“工作流”下拉 onChange）：立即清理旧运行/详情/阶段/详情页与
+         * 受控输入；实际最新 run 的选择由 selectedDefinitionId 变化 effect 负责（从当前 runs
+         * 中按更新时间挑最新；无运行则为 null）。busy/loading 时下拉被禁用，避免并发切换。
+         */
+        const selectDefinition = (nextId: string): void => {
+          if (!nextId) return;
+          setSelectedDefinitionId(nextId);
+          setSelectedRunId(null);
+          setRunDetail(null);
+          setRunError(null);
+          setSelectedStageId(null);
+          setDetailView(null);
+          setFeedback('');
+          setRetryReason('');
+        };
+
+        /**
+         * 切换运行（顶部“运行”下拉 onChange；选项仅当前定义的 runs，按更新时间倒序）。
+         * 空值表示无运行（选中 null，画布节点回退为待运行）。切换后关闭阶段详情回画布，
+         * 清空旧详情/错误/阶段/受控输入；详情由 run-detail effect 加载，随后画布状态与
+         * RunDock 随轮询自动更新。
+         */
+        const selectRun = (nextId: string): void => {
+          const normalized = nextId || null;
+          if (normalized === selectedRunId) return;
+          setSelectedRunId(normalized);
+          setRunDetail(null);
+          setRunError(null);
+          setSelectedStageId(null);
+          setDetailView(null);
+          setFeedback('');
+          setRetryReason('');
         };
 
         /**
@@ -3360,9 +6365,17 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
             });
             setStartTarget(null);
             const run = value.run;
-            // 选中新运行与它的当前阶段，并立即写入返回详情；随后 effect 会再校准一次。
+            // 选中新运行与它的当前阶段，并立即写入返回详情；关闭定义详情回到画布，随后
+            // run-detail effect 与 reload 会再校准一次。先同步 loadedRunIdRef 让 effect 把返回
+            // 详情视为“同一 run 的已有详情”，避免刚启动时清空详情造成节点短暂闪回待运行；
+            // runs 列表刷新 effect 不会误回退新 run：它依赖 runs 而不是 selectedRunId，且用
+            // selectedRunIdRef 读取最新选择。
+            loadedRunIdRef.current = run.id;
             setSelectedRunId(run.id);
             setSelectedStageId(run.currentStageId);
+            setDetailView(null);
+            setFeedback('');
+            setRetryReason('');
             setRunDetail(value);
             showNotice('success', t('started'));
             triggerReload();
@@ -3473,167 +6486,411 @@ button.dsh-workflow-stage-card:focus-visible { outline: 2px solid var(--dsw-alia
           }
         };
 
-        // 顶部 Header：品牌图标/标题/副标题 + 工作区下拉框 + 刷新按钮。
-        // - 工作区下拉受控于 workspaceId，onChange 走 selectWorkspace（清空下游并加载）；
-        //   在写操作中、工作区加载中或没有工作区时禁用；aria-label 提供可访问名称；
-        // - 选项显示 workspace.title，缺失回退 workspace.id；
-        // - 刷新按钮调用 triggerRefresh（同时递增 reload 与 workspacesReload），不直接发请求。
-        const header = h('header', { className: 'dsh-workflow-header' },
-          h('div', { className: 'dsh-workflow-brand' },
-            h('div', { className: 'dsh-workflow-brandmark' }, h(Glyph, { name: 'workflow', size: 22 })),
-            h('div', null,
-              h('h1', { className: 'dsh-workflow-title' }, t('title')),
-              h('div', { className: 'dsh-workflow-subtitle' }, t('subtitle')))),
-          h('div', { className: 'dsh-workflow-header-tools' },
-            h('label', { className: 'dsh-workflow-field-label' }, t('workspace'),
-              h('select', {
-                className: 'dsh-workflow-select', value: workspaceId,
-                onChange: (event) => selectWorkspace(event.target.value),
-                disabled: busy || workspacesLoading || workspaces.length === 0,
-                'aria-label': t('workspace'),
-              }, workspaces.map((workspace) => h('option', { key: workspace.id, value: workspace.id }, workspace.title || workspace.id)))),
-            h('button', { type: 'button', className: 'dsh-workflow-btn', onClick: triggerRefresh, disabled: busy || workspacesLoading }, h(Glyph, { name: 'refresh' }), t('refresh'))));
+        // —— 画布/详情导航与顶部主按钮 ——
+        /** 打开定义详情（锚点/顶部按钮/错误卡/信任引导入口）；CanvasStage 保持挂载并隐藏。 */
+        const openDefinitionDetail = (): void => setDetailView({ kind: 'definition' });
+        /** 打开阶段详情（节点点击/Enter/Space）；同步 selectedStageId 与 detailView，清空受控输入。 */
+        const openStageDetail = (stageId: string): void => {
+          const definition = selectedDefinition && selectedDefinition.definition;
+          if (!definition || !definition.stages.some((stage) => stage.id === stageId)) return;
+          setSelectedStageId(stageId);
+          setDetailView({ kind: 'stage', stageId });
+          setFeedback('');
+          setRetryReason('');
+        };
+        /** RunPanel 时间线换阶段：同步 detailView 与 selectedStageId（不关闭详情、不抢焦点）。 */
+        const selectStageInDetail = (stageId: string): void => {
+          setSelectedStageId(stageId);
+          setDetailView({ kind: 'stage', stageId });
+          setFeedback('');
+          setRetryReason('');
+        };
+        /** 返回画布（返回按钮 / Escape）；保留工作流/运行选择与画布状态，轮询继续。 */
+        const backToCanvas = (): void => setDetailView(null);
 
-        // 侧栏——定义列表：loading 时显示加载文案；空列表显示空态 + 创建 YAML 的提示；
-        // 否则为每个定义渲染可点击按钮（busy/loading 时禁用）。
-        // - aria-current 仅在“选中该定义且未选中运行”时为 true（查看定义视图时高亮）；
-        // - 点击：选中定义、清空运行选择/详情/错误/阶段选择/反馈与重试原因，内容区切到定义详情；
-        // - 列表项展示定义名（缺失回退 id）、id、版本（有 definition 时）、校验徽标，ok 时再显示
-        //   信任/未信任徽标；trustChecked 的重置由定义 id/哈希变化 effect 负责。
-        const definitionList = h('div', { className: 'dsh-workflow-side-section' },
-          h('h2', { className: 'dsh-workflow-side-title' }, t('definitions')),
-          loading
-            ? h('div', { className: 'dsh-workflow-empty' }, t('loading'))
-            : definitions.length === 0
-            ? h('div', { className: 'dsh-workflow-empty' },
-              h('div', null, t('noDefinitions')),
-              h('div', { className: 'dsh-workflow-empty-hint' }, t('noDefinitionsHint')))
-            : h('div', { className: 'dsh-workflow-list' }, definitions.map((item) => h('button', {
-              key: item.id, type: 'button', className: 'dsh-workflow-list-item',
-              disabled: busy || loading,
-              'aria-current': selectedDefinitionId === item.id && !selectedRunId ? 'true' : undefined,
-              onClick: () => {
-                setSelectedDefinitionId(item.id);
-                setSelectedRunId(null);
-                setRunDetail(null);
-                setRunError(null);
-                setSelectedStageId(null);
-                setFeedback('');
-                setRetryReason('');
-              },
-            },
-            h('span', { className: 'dsh-workflow-list-name' }, item.definition ? item.definition.name : item.id),
-            h('span', { className: 'dsh-workflow-list-meta' },
-              h('span', null, item.id),
-              item.definition ? h('span', null, `v${item.definition.version}`) : null,
-              h(Badge, { tone: item.ok ? 'success' : 'danger', label: item.ok ? t('valid') : t('invalid'), t }),
-              item.ok ? h(Badge, { tone: item.trusted ? 'success' : 'warn', label: item.trusted ? t('trusted') : t('untrusted'), t }) : null)))));
-
-        // 侧栏——运行列表：loading 时显示加载文案；空列表显示“还没有运行记录”；
-        // 否则为每个运行渲染可点击按钮（busy/loading 时禁用）。
-        // - aria-current 高亮 selectedRunId；
-        // - 点击：选中运行、清空旧详情/错误、把阶段选择初始化为 run.currentStageId、清空反馈与
-        //   重试原因；详情由 run-detail effect 加载（加载期间内容区显示 loading 卡）；
-        // - 不修改 selectedDefinitionId（保留上次定义选择，仅 selectedRunId 为空时才在定义视图生效）；
-        // - 列表项展示 definitionName（缺失回退 definitionId）、短 runId（11 位）、状态徽标与更新时间。
-        const runList = h('div', { className: 'dsh-workflow-side-section' },
-          h('h2', { className: 'dsh-workflow-side-title' }, t('runs')),
-          loading
-            ? h('div', { className: 'dsh-workflow-empty' }, t('loading'))
-            : runs.length === 0
-            ? h('div', { className: 'dsh-workflow-empty' }, t('noRuns'))
-            : h('div', { className: 'dsh-workflow-list' }, runs.map((run) => h('button', {
-              key: run.id, type: 'button', className: 'dsh-workflow-list-item',
-              disabled: busy || loading,
-              'aria-current': selectedRunId === run.id ? 'true' : undefined,
-              onClick: () => {
-                setSelectedRunId(run.id);
-                setRunDetail(null);
-                setRunError(null);
-                setSelectedStageId(run.currentStageId);
-                setFeedback('');
-                setRetryReason('');
-              },
-            },
-            h('span', { className: 'dsh-workflow-list-name' }, run.definitionName || run.definitionId),
-            h('span', { className: 'dsh-workflow-list-meta' },
-              h('span', { className: 'dsh-workflow-mono' }, shortId(run.id, 11)),
-              h(Badge, { status: run.status, t }),
-              h('span', null, formatTime(run.updatedAt, locale)))))));
-
-        // 内容区加载错误卡：显示 `${actionFailed}: message`（role=alert）+ 刷新按钮（busy 时禁用）。
-        // 工作区加载失败的重试传 triggerRefresh（同时刷新工作区与列表）；列表/详情加载失败传
-        // triggerReload（只刷新列表与详情）。
-        const loadErrorCard = (message: string, retry: () => void): ReactElement => h('div', { className: 'dsh-workflow-card' },
-          h('div', { className: 'dsh-workflow-inline-warning', role: 'alert' }, `${t('actionFailed')}: ${message}`),
-          h('div', { className: 'dsh-workflow-button-row' },
-            h('button', { type: 'button', className: 'dsh-workflow-btn', onClick: retry, disabled: busy }, h(Glyph, { name: 'refresh' }), t('refresh'))));
-        // 内容区渲染优先级（自上而下，顺序不可随意调换）：
-        // 1) workspacesLoading：工作区列表尚未就绪 → loading 卡；
-        // 2) workspacesError：工作区加载失败 → 错误卡（重试 triggerRefresh）；
-        // 3) !workspaceId：没有可用工作区 → Overview(false) 提示先添加工作区；
-        // 4) definitionsError：定义/运行列表加载失败 → 错误卡（重试 triggerReload）；
-        // 5) selectedRunId：运行视图——
-        //      a. runError → 错误卡（重试 triggerReload）；
-        //      b. !loading && runDetail && runDetail.run.id === selectedRunId → RunPanel；
-        //      c. 其它（详情尚未到/正在切换/工作区切换中）→ loading 卡；
-        // 6) loading：工作区真实切换或首次加载 → loading 卡；
-        // 7) selectedDefinition：定义视图 → DefinitionPanel；
-        // 8) 其它 → Overview(true) 引导用户选择定义或运行。
-        // 补充：后台刷新同一运行且 runDetail 已存在时，loading 保持 false、detail 保留，直接走
-        // 5b 不闪 loading；runDetail.run.id 再次核对选择，防止旧详情短暂配上新选择；
-        // 运行加载失败时 5a 先于 5b，显示错误卡而非旧详情。
-        let content: ReactElement;
-        if (workspacesLoading) {
-          content = h('div', { className: 'dsh-workflow-card' }, t('loading'));
-        } else if (workspacesError) {
-          content = loadErrorCard(workspacesError, triggerRefresh);
-        } else if (!workspaceId) {
-          content = h(Overview, { t, hasWorkspace: false });
-        } else if (definitionsError) {
-          content = loadErrorCard(definitionsError, triggerReload);
-        } else if (selectedRunId) {
-          if (runError) {
-            content = loadErrorCard(runError, triggerReload);
-          } else if (!loading && runDetail && runDetail.run.id === selectedRunId) {
-            // RunPanel 回调映射：审批/拒绝分别固定为 decideGate(true/false)（RunPanel 只回传反馈）；
-            // 取消按钮只把 askCancel 置 true 以打开确认弹窗；其余操作/重试/打开会话直接绑定处理函数；
-            // 阶段选择直接使用 setSelectedStageId（只影响查看阶段，不触发请求）。
-            content = h(RunPanel, {
-              detail: runDetail, t, locale, busy, selectedStageId, onSelectStage: setSelectedStageId,
-              onAction: runAction, onApprove: () => decideGate(true), onReject: () => decideGate(false),
-              onOpenSession: openSession, feedback, setFeedback, retryReason, setRetryReason,
-              onRetry: retryStage, onAskCancel: () => setAskCancel(true),
-            });
-          } else {
-            content = h('div', { className: 'dsh-workflow-card' }, t('loading'));
+        /**
+         * 顶部“启动运行”主按钮：
+         * - 无选中定义 / 加载中时按钮 disabled；
+         * - 定义无效 → 打开定义详情并提示 errDefinitionInvalid（引导查看校验错误）；
+         * - 未信任 → 打开定义详情并提示 errUntrusted（引导审阅并信任精确版本）；
+         * - 工作区已有 activeRun → 提示 workspaceBusy（附短 runId），不打开 StartModal；
+         * - 已信任、定义有效且无 activeRun → 打开现有 StartModal（setStartTarget）。
+         * 不满足条件时主按钮仍可点击，以便给出明确提示并引导到定义详情。
+         */
+        const requestStart = (): void => {
+          if (busy || !selectedDefinition) return;
+          if (!selectedDefinition.ok || !selectedDefinition.definition) {
+            setDetailView({ kind: 'definition' });
+            showNotice('error', t('errDefinitionInvalid'));
+            return;
           }
-        } else if (loading) {
-          content = h('div', { className: 'dsh-workflow-card' }, t('loading'));
-        } else if (selectedDefinition) {
-          content = h(DefinitionPanel, {
-            item: selectedDefinition, t, locale, busy, trustChecked, setTrustChecked,
-            onTrust: trust, onRevoke: revokeTrust, onStart: setStartTarget, activeRun,
-          });
-        } else {
-          content = h(Overview, { t, hasWorkspace: Boolean(workspaceId) });
+          if (!selectedDefinition.trusted) {
+            setDetailView({ kind: 'definition' });
+            showNotice('error', t('errUntrusted'));
+            return;
+          }
+          if (activeRun) {
+            showNotice('error', `${t('workspaceBusy')}${activeRun.id ? ` (${shortId(activeRun.id, 11)})` : ''}`);
+            return;
+          }
+          setStartTarget(selectedDefinition);
+        };
+
+        // —— 顶部浮动栏：品牌 + 工作区/工作流/运行选择 + 校验/信任徽章 + 刷新/详情/启动 ——
+        // 选择模型：workspaceId 决定 definitions/runs；selectedDefinitionId 决定画布与运行候选；
+        // selectedRunId 仅从当前定义的 runs（按更新时间倒序）中选择，默认最新（none → null）。
+        // 三个下拉在 busy/loading/workspacesLoading 时禁用，避免在写操作或切换加载中产生竞态；
+        // 启动主按钮在未信任/无效时仍可点击，由 requestStart 打开定义详情并给出明确通知；
+        // 有 activeRun 时提示 workspaceBusy（不打开 StartModal）。
+        const controlsDisabled = busy || loading || workspacesLoading;
+        // 刚启动的新 run 可能还没出现在 runs 列表里（reload 尚未返回）；此时用已校验的
+        // activeRunDetail 补一个仅用于展示的当前运行选项，避免运行下拉短暂错显旧运行。
+        const extraRunOption = selectedRunId && activeRunDetail && activeRunDetail.run.definitionId === selectedDefinitionId
+          && !definitionRuns.some((run) => run.id === selectedRunId)
+          ? { id: activeRunDetail.run.id, status: activeRunDetail.run.status }
+          : null;
+        const startTitle = !selectedDefinition
+          ? t('start')
+          : (!selectedDefinition.ok || !selectedDefinition.definition)
+            ? t('errDefinitionInvalid')
+            : !selectedDefinition.trusted
+              ? t('errUntrusted')
+              : activeRun
+                ? t('workspaceBusy')
+                : t('start');
+        const header = h('header', { className: 'dsh-workflow-header dsh-workflow-topbar' },
+          h('div', { className: 'dsh-workflow-brand' },
+            h('div', { className: 'dsh-workflow-brandmark' }, h(Glyph, { name: 'workflow', size: 21 })),
+            h('div', { style: { minWidth: 0 } },
+              h('h1', { className: 'dsh-workflow-title' }, t('canvasTitle')),
+              h('div', { className: 'dsh-workflow-subtitle' }, t('canvasSubtitle')),
+            ),
+          ),
+          h('div', { className: 'dsh-workflow-topbar-fields' },
+            h('label', { className: 'dsh-workflow-topfield dsh-workflow-topfield--workspace' },
+              h('span', { className: 'dsh-workflow-topfield-label' }, t('workspace')),
+              h('select', {
+                className: 'dsh-workflow-select', value: workspaceId, 'aria-label': t('workspace'),
+                disabled: busy || workspacesLoading || workspaces.length === 0,
+                onChange: (event) => selectWorkspace(event.target.value),
+              },
+                workspaces.length === 0
+                  ? h('option', { value: '' }, t('noWorkspaces'))
+                  : workspaces.map((workspace) => h('option', { key: workspace.id, value: workspace.id }, workspace.title || workspace.id)),
+              ),
+            ),
+            h('label', { className: 'dsh-workflow-topfield dsh-workflow-topfield--workflow' },
+              h('span', { className: 'dsh-workflow-topfield-label' }, t('workflowSelect')),
+              h('select', {
+                className: 'dsh-workflow-select', value: selectedDefinitionId || '', 'aria-label': t('workflowSelect'),
+                disabled: controlsDisabled || definitions.length === 0,
+                onChange: (event) => selectDefinition(event.target.value),
+              },
+                definitions.length === 0
+                  ? h('option', { value: '' }, t('noDefinitions'))
+                  : definitions.map((item) => h('option', { key: item.id, value: item.id },
+                    item.definition ? `${item.definition.name} · ${item.id}` : `${item.id} · ${t('invalid')}`)),
+              ),
+            ),
+            h('label', { className: 'dsh-workflow-topfield dsh-workflow-topfield--run' },
+              h('span', { className: 'dsh-workflow-topfield-label' }, t('runSelect')),
+              h('select', {
+                className: 'dsh-workflow-select', value: selectedRunId || '', 'aria-label': t('runSelect'),
+                disabled: controlsDisabled || (definitionRuns.length === 0 && !extraRunOption),
+                onChange: (event) => selectRun(event.target.value),
+              },
+                definitionRuns.length === 0 && !extraRunOption
+                  ? h('option', { value: '' }, t('noRunForDefinition'))
+                  : [
+                    selectedRunId ? null : h('option', { key: '__none', value: '' }, t('selectRunPlaceholder')),
+                    extraRunOption ? h('option', { key: extraRunOption.id, value: extraRunOption.id },
+                      `${statusLabel(t, extraRunOption.status)} · ${shortId(extraRunOption.id, 9)}`) : null,
+                    ...definitionRuns.map((run) => h('option', { key: run.id, value: run.id },
+                      `${statusLabel(t, run.status)} · ${shortId(run.id, 9)}`)),
+                  ],
+              ),
+            ),
+          ),
+          h('div', { className: 'dsh-workflow-topbar-actions' },
+            selectedDefinition ? h('div', { className: 'dsh-workflow-topbadges' },
+              h(Badge, { tone: selectedDefinition.ok ? 'success' : 'danger', label: selectedDefinition.ok ? t('valid') : t('invalid'), t }),
+              selectedDefinition.ok ? h(Badge, { tone: selectedDefinition.trusted ? 'success' : 'warn', label: selectedDefinition.trusted ? t('trusted') : t('untrusted'), t }) : null,
+            ) : null,
+            h('button', {
+              type: 'button', className: 'dsh-workflow-icon-btn', title: t('refresh'), 'aria-label': t('refresh'),
+              disabled: busy || workspacesLoading, onClick: triggerRefresh,
+            }, h(Glyph, { name: 'refresh', size: 16 })),
+            h('button', {
+              type: 'button', className: 'dsh-workflow-btn', disabled: !selectedDefinition,
+              onClick: openDefinitionDetail, title: t('openWorkflowDetails'),
+            }, h(Glyph, { name: 'doc', size: 15 }), t('definitionDetail')),
+            h('button', {
+              type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--primary',
+              disabled: busy || loading || workspacesLoading || !selectedDefinition,
+              title: startTitle, onClick: requestStart,
+            }, h(Glyph, { name: 'play' }), t('start')),
+          ),
+        );
+
+        // 运行详情加载失败：画布上方的小错误卡（不遮挡节点；notice 显示时下移避让）。
+        const runErrorCard = runError && selectedRunId
+          ? h('div', { className: 'dsh-workflow-runerror', role: 'alert', style: { top: notice ? 62 : 14 } },
+            h('span', { className: 'dsh-workflow-runerror-text' }, `${t('actionFailed')}: ${runError}`),
+            h('button', { type: 'button', className: 'dsh-workflow-btn', disabled: busy, onClick: triggerReload },
+              h(Glyph, { name: 'refresh', size: 14 }), t('refresh')),
+          )
+          : null;
+
+        // 左下运行控制条数据：优先使用已校验的运行详情；详情未到/出错时回退列表摘要，
+        // 此时 actions 为 null（不猜测操作），并显示加载提示。
+        const dockRun = activeRunDetail ? activeRunDetail.run : null;
+        const dockRunId = dockRun ? dockRun.id : (selectedRunSummary ? selectedRunSummary.id : (selectedRunId || ''));
+        const dockStatus = dockRun ? dockRun.status : (selectedRunSummary ? selectedRunSummary.status : 'pending');
+        const dockRevision = dockRun ? dockRun.revision : (selectedRunSummary ? selectedRunSummary.revision : null);
+        const runDockNode = selectedRunId
+          ? h(RunDock, {
+            runId: dockRunId, status: dockStatus, revision: dockRevision,
+            actions: activeRunDetail ? activeRunDetail.actions : null,
+            loading: !activeRunDetail && !runError,
+            busy, t, onAction: runAction, onAskCancel: () => setAskCancel(true),
+          })
+          : null;
+
+        // —— 画布上下文与浮层状态判定 ——
+        // 画布就绪：当前工作区、无列表错误/真实切换 loading、当前定义有效且已解析。
+        // 注意：手动刷新时 workspacesLoading 为 true 但旧列表仍在；hasCanvasContent 故意不含
+        // workspacesLoading，让 CanvasStage 在加载浮层下保持挂载（关闭/返回详情后画布状态不丢）。
+        const canvasItem = selectedDefinition && selectedDefinition.ok && selectedDefinition.definition ? selectedDefinition : null;
+        const canvasDefinition = canvasItem && canvasItem.definition ? canvasItem.definition : null;
+        const hasCanvasContent = Boolean(workspaceId && !loading && !definitionsError && !workspacesError && selectedDefinitionValid && canvasItem && canvasDefinition);
+
+        // 居中浮层状态优先级（从高到低）：
+        // workspacesLoading → workspacesError → 无工作区 → definitionsError → loading →
+        // 无定义 → 无选中定义 → 定义无效（!ok 或无 definition，不能渲染阶段节点）。
+        let overlayKind: CanvasStateKind | null = null;
+        if (workspacesLoading) overlayKind = 'loading';
+        else if (workspacesError) overlayKind = 'workspaceError';
+        else if (!workspaceId) overlayKind = 'noWorkspace';
+        else if (definitionsError) overlayKind = 'definitionsError';
+        else if (loading) overlayKind = 'loading';
+        else if (definitions.length === 0) overlayKind = 'noDefinitions';
+        else if (!selectedDefinition) overlayKind = 'noDefinition';
+        else if (!selectedDefinition.ok || !selectedDefinition.definition) overlayKind = 'invalid';
+
+        const showDetail = detailView !== null;
+        // —— 详情页节点（覆盖画布；CanvasStage 留在下方隐藏） ——
+        let detailNode: ReactElement | null = null;
+        if (detailView && detailView.kind === 'definition' && selectedDefinition) {
+          const definition = selectedDefinition.definition;
+          const headerRun = activeRunDetail ? activeRunDetail.run : selectedRunSummary;
+          const detailHeader = h('div', { className: 'dsh-workflow-detail-head' },
+            h('div', { className: 'dsh-workflow-detail-headmain' },
+              h('button', {
+                type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--ghost dsh-workflow-detail-back',
+                ref: backBtnRef, onClick: backToCanvas, title: t('backToCanvas'), 'aria-label': t('backToCanvas'),
+              }, h(Glyph, { name: 'back', size: 16 }), t('backToCanvas')),
+              h('div', { className: 'dsh-workflow-detail-titles' },
+                h('div', { className: 'dsh-workflow-detail-eyebrow' },
+                  h('span', null, t('definitionDetail')),
+                  h('span', { 'aria-hidden': 'true' }, '·'),
+                  h('span', { className: 'dsh-workflow-mono' }, selectedDefinition.id),
+                ),
+                h('div', { className: 'dsh-workflow-detail-titleline' },
+                  h('h1', { className: 'dsh-workflow-detail-title' }, definition ? definition.name : selectedDefinition.id),
+                  h(Badge, { tone: selectedDefinition.ok ? 'success' : 'danger', label: selectedDefinition.ok ? t('valid') : t('invalid'), t }),
+                  selectedDefinition.ok ? h(Badge, { tone: selectedDefinition.trusted ? 'success' : 'warn', label: selectedDefinition.trusted ? t('trusted') : t('untrusted'), t }) : null,
+                ),
+                h('div', { className: 'dsh-workflow-detail-session' },
+                  h('span', null, `${selectedDefinition.id} · ${selectedDefinition.fileName}${definition ? ` · ${t('version')} ${definition.version}` : ''}`),
+                ),
+              ),
+            ),
+            h('div', { className: 'dsh-workflow-detail-right' },
+              headerRun ? h('span', { className: 'dsh-workflow-detail-runchip' },
+                h('span', { className: 'dsh-workflow-detail-runchip-id', title: headerRun.id }, `#${shortId(headerRun.id, 11)}`),
+                h(Badge, { status: headerRun.status, t }),
+              ) : null,
+            ),
+          );
+          detailNode = h('div', { className: 'dsh-workflow-detail' },
+            detailHeader,
+            h('div', { className: 'dsh-workflow-detail-scroll', ref: detailScrollRef },
+              h('div', { className: 'dsh-workflow-detail-body' },
+                h(DefinitionPanel, {
+                  item: selectedDefinition, t, locale, busy, trustChecked, setTrustChecked,
+                  onTrust: trust, onRevoke: revokeTrust, onStart: setStartTarget, activeRun,
+                }),
+              ),
+            ),
+          );
+        } else if (detailView && detailView.kind === 'stage' && selectedDefinition) {
+          const stageId = detailView.stageId;
+          const runDefinition = activeRunDetail ? activeRunDetail.run.definition : null;
+          const currentDefinition = selectedDefinition.definition || null;
+          const stageSource = runDefinition || currentDefinition;
+          const stageDef = stageSource ? stageSource.stages.find((stage) => stage.id === stageId) || null : null;
+          const indexSource = currentDefinition || runDefinition;
+          const stageIndex = stageDef && indexSource ? indexSource.stages.findIndex((stage) => stage.id === stageId) : -1;
+          if (stageDef && stageSource) {
+            const runStage = activeRunDetail ? activeRunDetail.run.stages[stageId] || null : null;
+            const detailRun = activeRunDetail ? activeRunDetail.run : null;
+            const nodeState = deriveStageNodeState(stageDef, detailRun, runStage);
+            const contextName = (detailRun && detailRun.definitionName) || selectedDefinitionName;
+            const sessionTitle = sessionTitleFor(contextName, stageDef.name);
+            const sessionId = stageSessionId(runStage);
+            const canOpen = stageCanOpenSession(activeRunDetail, stageId);
+            const runForHeader = detailRun || selectedRunSummary;
+            const detailHeader = h('div', { className: 'dsh-workflow-detail-head' },
+              h('div', { className: 'dsh-workflow-detail-headmain' },
+                h('button', {
+                  type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--ghost dsh-workflow-detail-back',
+                  ref: backBtnRef, onClick: backToCanvas, title: t('backToCanvas'), 'aria-label': t('backToCanvas'),
+                }, h(Glyph, { name: 'back', size: 16 }), t('backToCanvas')),
+                h('div', { className: 'dsh-workflow-detail-titles' },
+                  h('div', { className: 'dsh-workflow-detail-eyebrow' },
+                    h('span', null, t('stageDetail')),
+                    h('span', { 'aria-hidden': 'true' }, '·'),
+                    h('span', null, `${t('stage')} ${stageOrdinal(Math.max(0, stageIndex))}`),
+                    selectedDefinitionName ? h('span', { className: 'dsh-workflow-muted' }, `· ${selectedDefinitionName}`) : null,
+                  ),
+                  h('div', { className: 'dsh-workflow-detail-titleline' },
+                    h('h1', { className: 'dsh-workflow-detail-title' }, stageDef.name),
+                    h(Badge, { tone: nodeState.tone, label: t(nodeState.statusKey), t }),
+                    nodeState.current ? h(Badge, { tone: 'brand', label: t('current'), t }) : null,
+                  ),
+                  h('div', { className: 'dsh-workflow-detail-session' },
+                    h('span', null, `${t('sessionTitle')}:`),
+                    h('span', { className: 'dsh-workflow-detail-session-title' }, sessionTitle),
+                    stageDef.role ? h('span', { className: 'dsh-workflow-detail-role' }, `${t('roleLabel')} · ${stageDef.role}`) : null,
+                    sessionId ? h('span', { className: 'dsh-workflow-detail-session-title', title: sessionId }, `#${shortId(sessionId, 12)}`) : null,
+                  ),
+                ),
+              ),
+              h('div', { className: 'dsh-workflow-detail-right' },
+                runForHeader
+                  ? h('span', { className: 'dsh-workflow-detail-runchip' },
+                    h('span', { className: 'dsh-workflow-detail-runchip-id', title: runForHeader.id }, `#${shortId(runForHeader.id, 11)}`),
+                    h(Badge, { status: runForHeader.status, t }),
+                  )
+                  : h(Badge, { tone: 'idle', label: t('notStarted'), t }),
+                canOpen ? h('button', {
+                  type: 'button', className: 'dsh-workflow-btn', disabled: busy,
+                  onClick: () => openSession(stageId),
+                }, h(Glyph, { name: 'open' }), t('openSession')) : null,
+              ),
+            );
+            // 有 runDetail 且包含该阶段 → 复用 RunPanel（完整审批/重试/门禁/审计/失败技术详情），
+            // 上方附加阶段摘要卡；否则 → 只读阶段参数视图（参数/门禁/输入/启动引导）。
+            const bodyNode = activeRunDetail && runStage
+              ? h(React.Fragment, null,
+                h(StageSummaryCard, {
+                  stage: stageDef, stageIndex: Math.max(0, stageIndex), state: nodeState,
+                  sessionTitle, sessionId, runId: activeRunDetail.run.id, t,
+                }),
+                h(RunPanel, {
+                  detail: activeRunDetail, t, locale, busy,
+                  selectedStageId: stageId,
+                  onSelectStage: selectStageInDetail,
+                  onAction: runAction, onApprove: () => decideGate(true), onReject: () => decideGate(false),
+                  onOpenSession: openSession, feedback, setFeedback, retryReason, setRetryReason,
+                  onRetry: retryStage, onAskCancel: () => setAskCancel(true),
+                }),
+              )
+              : h(StageParamsView, {
+                stage: stageDef, stageIndex: Math.max(0, stageIndex), state: nodeState, sessionTitle,
+                definition: currentDefinition || stageSource,
+                item: selectedDefinition, run: detailRun, selectedRunId, runError,
+                runLoading: Boolean(selectedRunId && !activeRunDetail),
+                activeRun, busy, t, locale,
+                onStart: requestStart, onOpenDefinition: openDefinitionDetail, onRetryRun: triggerReload,
+              });
+            detailNode = h('div', { className: 'dsh-workflow-detail' },
+              detailHeader,
+              h('div', { className: 'dsh-workflow-detail-scroll', ref: detailScrollRef },
+                h('div', { className: 'dsh-workflow-detail-body' }, bodyNode),
+              ),
+            );
+          } else {
+            // 异常兜底：阶段已不在定义/运行快照中（详情校验 effect 会随即关闭详情）。
+            detailNode = h('div', { className: 'dsh-workflow-detail' },
+              h('div', { className: 'dsh-workflow-detail-head' },
+                h('div', { className: 'dsh-workflow-detail-headmain' },
+                  h('button', {
+                    type: 'button', className: 'dsh-workflow-btn dsh-workflow-btn--ghost dsh-workflow-detail-back',
+                    ref: backBtnRef, onClick: backToCanvas, title: t('backToCanvas'), 'aria-label': t('backToCanvas'),
+                  }, h(Glyph, { name: 'back', size: 16 }), t('backToCanvas')),
+                  h('div', { className: 'dsh-workflow-detail-titles' },
+                    h('h1', { className: 'dsh-workflow-detail-title' }, t('stageDetail')),
+                  ),
+                ),
+              ),
+              h('div', { className: 'dsh-workflow-detail-scroll', ref: detailScrollRef },
+                h('div', { className: 'dsh-workflow-detail-body' },
+                  h('section', { className: 'dsh-workflow-card' },
+                    h('div', { className: 'dsh-workflow-inline-warning', role: 'alert' }, t('stageNotFound')),
+                    h('div', { className: 'dsh-workflow-button-row' },
+                      h('button', { type: 'button', className: 'dsh-workflow-btn', onClick: backToCanvas }, h(Glyph, { name: 'back' }), t('backToCanvas')),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
         }
 
-        // 根节点：注入样式 → 顶部 header → 通知条 → 两栏布局（侧栏 aside + 内容区 main）→ 弹窗。
-        // - 侧栏 aria-label 使用 nav 文案；内容区 ref 用于滚动复位，aria-busy 在写操作/列表加载中为真；
-        // - Notice 的 onDismiss 只清空 notice；成功通知的定时关闭由上方 effect 处理；
-        // - StartModal 仅在 startTarget 非空时挂载，onSubmit=submitStart，成功/关闭时清空 startTarget；
-        // - CancelModal 仅在 askCancel 为真时挂载，onConfirm 执行 runAction('runs.cancel')；
-        // - 两个弹窗都渲染在根属性末尾（fixed 遮罩，不依赖 Portal）；正常交互路径下互斥
-        //   （启动从定义视图打开，取消从运行视图打开）；Modal 内部负责焦点陷阱、Escape 与焦点还原。
+        // 居中状态卡（仅画布视图；详情页覆盖时不显示）。重试按钮：工作区级错误/无工作区刷新
+        // 工作区列表；其余刷新当前定义/运行列表。定义无效时“查看校验错误”打开定义详情。
+        const overlayCard = overlayKind && !showDetail
+          ? h(CanvasStateCard, {
+            kind: overlayKind, t,
+            message: overlayKind === 'workspaceError' ? workspacesError : overlayKind === 'definitionsError' ? definitionsError : null,
+            errors: overlayKind === 'invalid' && selectedDefinition ? selectedDefinition.errors : undefined,
+            onRetry: overlayKind === 'workspaceError' || overlayKind === 'noWorkspace' ? triggerRefresh : triggerReload,
+            onOpenDefinition: openDefinitionDetail,
+          })
+          : null;
+
+        // 根节点：style → 顶部浮动栏 → main（Notice 浮层 + CanvasStage/画布背景 + 覆盖式详情页
+        // + RunDock/runError + 状态卡）→ StartModal/CancelModal。
+        // - CanvasStage 仅在定义有效时挂载，并用 key=workspace|definition 保证切换时重建；打开详情/
+        //   显示全屏状态卡时用 isHidden 隐藏而不卸载，返回/关闭浮层后恢复视图与位置；
+        // - Notice 绝对定位在 main 顶部（error 常驻 / success 5 秒自动消失），不破坏画布布局；
+        // - 详情页覆盖画布（z-index 20），保留面包屑返回按钮/标题/会话标题/徽章/run 与打开会话；
+        // - RunDock 仅画布可见且无全屏状态卡时显示（selectedRunId 存在）；runError 小卡不遮挡节点；
+        // - 两个弹窗都渲染在根属性末尾（fixed 遮罩，不依赖 Portal）；正常交互路径下互斥；
+        //   Modal 内部负责焦点陷阱、Escape 与焦点还原（详情页 Escape 监听会通过 dialogOpenRef 让路）。
         return h('div', { className: 'dsh-workflow-root' },
           h('style', null, CSS),
           header,
-          h(Notice, { notice, t, onDismiss: () => setNotice(null) }),
-          h('div', { className: 'dsh-workflow-layout' },
-            h('aside', { className: 'dsh-workflow-sidebar', 'aria-label': t('nav') },
-              definitionList, runList),
-            h('main', { className: 'dsh-workflow-content', ref: contentRef, 'aria-busy': busy || loading || workspacesLoading }, content)),
+          h('main', { className: 'dsh-workflow-main', 'aria-busy': busy || loading || workspacesLoading },
+            h(Notice, { notice, t, onDismiss: () => setNotice(null) }),
+            hasCanvasContent && canvasItem && canvasDefinition
+              ? h(CanvasStage, {
+                key: `${workspaceId}|${canvasItem.id}`,
+                workspaceId, definitionId: canvasItem.id, definition: canvasDefinition, item: canvasItem,
+                run: activeRunDetail ? activeRunDetail.run : null,
+                isHidden: showDetail || overlayKind !== null,
+                showRunDock: Boolean(selectedRunId),
+                t, onOpenDefinition: openDefinitionDetail, onOpenStage: openStageDetail,
+              })
+              : null,
+            !showDetail && (overlayKind !== null || !hasCanvasContent)
+              ? h(React.Fragment, null,
+                h(CanvasBackdrop, null),
+                overlayCard || h(CanvasStateCard, {
+                  kind: 'noDefinition', t, onRetry: triggerReload, onOpenDefinition: openDefinitionDetail,
+                }),
+              )
+              : null,
+            showDetail
+              ? (detailNode || h(React.Fragment, null,
+                h(CanvasBackdrop, null),
+                h(CanvasStateCard, { kind: 'noDefinition', t, onRetry: triggerReload, onOpenDefinition: openDefinitionDetail }),
+              ))
+              : null,
+            !showDetail && overlayKind === null && hasCanvasContent ? runErrorCard : null,
+            !showDetail && overlayKind === null && hasCanvasContent && selectedRunId ? runDockNode : null,
+          ),
           startTarget ? h(StartModal, {
             item: startTarget, t, locale, busy, onSubmit: submitStart, onClose: () => setStartTarget(null),
           }) : null,

@@ -35,7 +35,7 @@
 |---|---|
 | `build` | 编译 Host 到 `dist/`（`index.ts` + `src/**`），再编译 `client.ts` 到 `dist/client.js`。包根目录不生成 JS 文件。 |
 | `typecheck` | 用 `--noEmit` 依次检查 Host、Client、测试三套 tsconfig；无输出即成功。 |
-| `test` | 将 Host 与测试编译到 `build/`，再运行 `node --test build/test/*.test.js`；当前 31 项中 Windows 符号链接权限用例会自动跳过。 |
+| `test` | 将 Host 与测试编译到 `build/`，再运行 `node --test build/test/*.test.js`；当前 33 项中 Windows 符号链接权限用例会自动跳过。 |
 | `check` | 依次执行 `typecheck` → `test` → `build`；提交或重载插件前的完整验证入口。Windows PowerShell 下用 `npm.cmd run check`。 |
 
 `package-lock.json` 是 npm 生成的锁文件（lockfileVersion 3），用于固定依赖树；不要手工编辑，也不要为避免 diff 而删除，应通过 `npm install` 更新。
@@ -113,6 +113,14 @@
 - 内容可能包含运行快照、人工反馈、门禁证据与命令输出摘要，属于 Host 私有数据；不要手工编辑，不要提交到 Git，也不要把 `stateDir` 指向共享工作区目录。
 - Host 负责恢复：启动时会把未完成运行的自动门禁 `pending` 结果标为 `stale` 并重评，按 preallocated `sessionId`/`requestId`/Attempt 边界和持久证据对账；状态文件缺失/损坏时无法恢复旧运行，但不会阻止新运行。
 
+### 3.3 会话标题与画布布局存储
+
+- **阶段会话标题**：Host 在阶段会话创建/确认后、派发 prompt 前调用 `DshSessionAdapter.ensureTitle`（DSH 0.4.0-rc.1 对应 `sessionController.rename`），写入 `<definitionName>_<stageName>`（即 `<工作流名>_<阶段名>`，例如 `实际运行冒烟测试_准备完成`）的显式用户标题（`session/title`，`source.kind='user'`）。若最近一条标题已是用户标题（本插件先前写入或用户手动改名）则跳过，保证恢复/重试幂等且不覆盖改名；自动标题（fallback/模型生成）会被替换。DSH 会清洗控制字符、折叠空白并按 `maxTitleBytes` 截断，因此超长标题以宿主实际接受的文本为准；该步骤 best-effort，失败只记录 warning，不阻断会话创建或派发。
+- **画布布局**：工作台在 DSH Web GUI 的浏览器 localStorage 中保存画布视图与节点位置，键前缀 `dsh-workflow.canvas.v1`：
+  - `dsh-workflow.canvas.v1:view:<workspaceId>:<definitionId>` → `{"x":number,"y":number,"scale":number}`；
+  - `dsh-workflow.canvas.v1:pos:<workspaceId>:<definitionId>:<stageId>` → `{"x":number,"y":number}`。
+  键中的 id 经 `encodeURIComponent`；视图与位置按工作区+工作流定义隔离，不写入 Host `state.json`，也不纳入 Git。JSON 损坏或数值为 `NaN` 时忽略该条并回退默认位置/自动 fit；localStorage 不可用（隐私模式、配额）时静默降级为内存布局。“重置布局”会清除当前定义的全部阶段位置键并重新适应画布；需要人工重置时可在 WebView 中清除这些 localStorage 键或点击该按钮。
+
 ## 4. 工作区数据目录 `.dsh-plugin-workflow/`
 
 该目录是**每个被工作流操作的目标工作区**的约定目录，不是 Host 状态存储：
@@ -153,11 +161,11 @@ test/*.ts + src/*.ts --tsc tsconfig.test.json-->     build/**
 
 ## 7. 修改配置后的检查清单
 
-1. 运行 `npm.cmd run check`（或 Linux/macOS 下 `npm run check`）：三套 tsconfig 类型检查、31 项测试（Windows 上 1 项符号链接用例跳过）、构建全部通过。
+1. 运行 `npm.cmd run check`（或 Linux/macOS 下 `npm run check`）：三套 tsconfig 类型检查、33 项测试（Windows 上 1 项符号链接用例跳过）、构建全部通过。
 2. 若改了 `cordis.patch.yml`、`package.json` 或 Host 运行时配置：在 DSH 插件管理器中对 `include:workflow-orchestrator` 执行 `set_plugin`（`enabled: true`）触发 profile 重组，确认返回 `application: applied`；必要时重启 DSH 让入口解析重新读取 `package.json`。
 3. 如果当前 DSH 进程在早期版本（包根目录曾生成 `index.js`/`client.js`）启动并缓存了旧入口，需重启 DSH 一次，使其按 `package.json` 解析到 `dist/index.js` / `dist/client.js`；之后正常构建与重载即可。
-4. 打开工作台确认侧边栏入口、工作区列表与定义列表可读；若修改了工作区 YAML/角色，重新审阅校验结果并按需信任新哈希。
-5. 若修改了工作流语义，用真实冒烟运行（`.dsh-plugin-workflow/workflows/live-smoke.yaml`）验证真实会话、命令门禁和人工审批成功；不要只依赖单元测试。
+4. 打开工作台确认侧边栏入口、画布节点、工作区/工作流/运行选择器与缩放/平移/节点拖拽可用；点击节点应进入阶段参数/运行详情并能返回画布。若修改了工作区 YAML/角色，重新审阅校验结果并按需信任新哈希。
+5. 若修改了工作流语义或会话命名，用真实冒烟运行（`.dsh-plugin-workflow/workflows/live-smoke.yaml`）验证真实会话、命令门禁和人工审批成功，并确认 DSH 会话列表中的阶段会话标题为 `实际运行冒烟测试_准备完成`；不要只依赖单元测试。
 
 ## 8. 注释维护约定
 
