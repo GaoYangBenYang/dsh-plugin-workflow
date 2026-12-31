@@ -1,0 +1,22 @@
+schemaVersion: 1
+id: live-smoke
+name: 实际运行冒烟测试
+description: 临时验证真实 DSH 会话、命令门禁与人工批准链路。
+version: 1
+stages:
+  - id: ready
+    name: 准备完成
+    role: smoke
+    prompt: |
+      这是一次最小实际运行冒烟测试。请只回复 READY，不要修改项目文件，不要启动任何后续流程。
+    timeoutMs: 300000
+    maxAttempts: 1
+    backoffMs: 0
+    freshSessionOnRetry: false
+    gates:
+      - type: command
+        command: node -e "process.exit(0)"
+        cwd: .
+        timeoutMs: 30000
+      - type: manual
+        label: 确认冒烟测试结果

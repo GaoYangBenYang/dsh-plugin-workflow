@@ -1,0 +1,13 @@
+# dependencies
+node_modules/
+
+# generated build output
+build/
+dist/
+/index.js
+/client.js
+*.tsbuildinfo
+
+# workflow runtime artifacts
+.dsh-plugin-workflow/runs/
+*.log
